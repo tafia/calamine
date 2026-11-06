@@ -191,6 +191,16 @@ pub(crate) fn quote_sheet_name(name: &str) -> Cow<'_, str> {
     }
 }
 
+/// Write a sheet of another workbook for a formula, such as `[1]Data` or
+/// `'[1]My Sheet'`, quoted with the same rules as [`quote_sheet_name()`].
+pub(crate) fn quote_external_sheet_name(book: usize, name: &str) -> String {
+    if sheet_name_needs_quotes(name) {
+        format!("'[{book}]{}'", name.replace('\'', "''"))
+    } else {
+        format!("[{book}]{name}")
+    }
+}
+
 /// Check if Excel quotes a sheet name in a formula.
 fn sheet_name_needs_quotes(name: &str) -> bool {
     const ROW_MAX: u64 = 1_048_576;
@@ -1747,6 +1757,24 @@ mod tests {
 
         for (name, expected) in tests {
             assert_eq!(quote_sheet_name(name), expected, "for name {name:?}");
+        }
+    }
+
+    #[test]
+    fn test_quote_external_sheet_name() {
+        let tests = [
+            ("Data", "[1]Data"),
+            ("My Sheet", "'[1]My Sheet'"),
+            ("Bob's", "'[1]Bob''s'"),
+            ("2024", "'[1]2024'"),
+        ];
+
+        for (name, expected) in tests {
+            assert_eq!(
+                quote_external_sheet_name(1, name),
+                expected,
+                "for name {name:?}"
+            );
         }
     }
 
