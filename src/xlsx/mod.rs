@@ -10,12 +10,14 @@ mod style_parser;
 use std::collections::HashMap;
 #[cfg(feature = "picture")]
 use std::collections::HashSet;
-use std::io::{BufReader, Cursor};
+use std::io::{self, BufRead, BufReader, Chain, Cursor};
 use std::io::{Read, Seek};
 use std::str::FromStr;
 
 use cfb::CompoundFile;
+use encoding_rs::{UTF_16BE, UTF_16LE, UTF_8};
 use log::warn;
+use quick_xml::encoding::DecodingReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
@@ -42,7 +44,22 @@ pub use cells_reader::{
     XlsxCellFormula, XlsxCellFormulaMetadataRecord, XlsxCellReader, XlsxFormulaMetadata,
 };
 
-pub(crate) type XlReader<'a, RS> = XmlReader<BufReader<ZipFile<'a, RS>>>;
+pub(crate) type XlReader<'a, RS> =
+    XmlReader<BufReader<XmlPartReader<BufReader<Chain<Cursor<Vec<u8>>, ZipFile<'a, RS>>>>>>;
+
+pub(crate) enum XmlPartReader<R> {
+    Utf8(R),
+    Decoded(Box<DecodingReader<R>>),
+}
+
+impl<R: BufRead> Read for XmlPartReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Utf8(reader) => reader.read(buf),
+            Self::Decoded(reader) => reader.read(buf),
+        }
+    }
+}
 
 /// Maximum number of rows allowed in an XLSX file.
 pub const MAX_ROWS: u32 = 1_048_576;
@@ -2786,7 +2803,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
         let strings = &self.strings;
         let formats = &self.formats;
         let styles = &self.styles;
-        XlsxCellReader::new(xml, strings, formats, styles, is_1904)
+        XlsxCellReader::from_part(xml, strings, formats, styles, is_1904)
     }
 
     /// Get the cell styles for the worksheet with the given name.
@@ -3095,17 +3112,50 @@ pub(crate) fn xml_reader<'a, RS: Read + Seek>(
     cache: &ZipPathCache,
 ) -> Option<Result<XlReader<'a, RS>, XlsxError>> {
     match cache.by_path(zip, path)? {
-        Ok(f) => {
-            let mut r = XmlReader::from_reader(BufReader::new(f));
-            let config = r.config_mut();
-            config.check_end_names = false;
-            config.trim_text(false);
-            config.check_comments = false;
-            config.expand_empty_elements = true;
-            Some(Ok(r))
-        }
+        Ok(f) => Some(xml_part_reader(f)),
         Err(e) => Some(Err(e.into())),
     }
+}
+
+fn xml_part_reader<RS: Read + Seek>(
+    mut file: ZipFile<'_, RS>,
+) -> Result<XlReader<'_, RS>, XlsxError> {
+    let mut prefix = Vec::with_capacity(6);
+    file.by_ref().take(6).read_to_end(&mut prefix)?;
+    let mut encoding = match prefix.as_slice() {
+        [0xff, 0xfe, ..] | [b'<', 0, ..] => UTF_16LE,
+        [0xfe, 0xff, ..] | [0, b'<', ..] => UTF_16BE,
+        _ => UTF_8,
+    };
+    let has_declaration = matches!(
+        prefix.as_slice(),
+        [b'<', b'?', b'x', b'm', b'l', b' ' | b'\t' | b'\r' | b'\n']
+    );
+    let mut input = BufReader::new(Cursor::new(prefix).chain(file));
+    if has_declaration {
+        let mut prolog = XmlReader::from_reader(&mut input);
+        prolog.read_event_into(&mut Vec::new())?;
+        // A declaration written in ASCII bytes cannot itself be UTF-16.
+        let declared = prolog.encoding();
+        if declared != UTF_16LE && declared != UTF_16BE {
+            encoding = declared;
+        }
+    }
+
+    let reader = if encoding == UTF_8 {
+        XmlPartReader::Utf8(input)
+    } else {
+        let mut decoder = DecodingReader::new(input);
+        decoder.set_encoding(encoding);
+        XmlPartReader::Decoded(Box::new(decoder))
+    };
+    let mut xml = XmlReader::from_reader(BufReader::new(reader));
+    let config = xml.config_mut();
+    config.check_end_names = false;
+    config.trim_text(false);
+    config.check_comments = false;
+    config.expand_empty_elements = true;
+    Ok(xml)
 }
 
 /// converts a text representation (e.g. "A6:G67") of a dimension into integers
@@ -3204,15 +3254,12 @@ fn get_row_and_optional_column(range: &str) -> Result<(u32, Option<u32>), XlsxEr
 
 /// Attempts to read either a simple or richtext string, reusing caller-provided
 /// buffers to avoid per-call allocations.
-pub(crate) fn read_string_with_bufs<RS>(
-    xml: &mut XlReader<'_, RS>,
+pub(crate) fn read_string_with_bufs<R: BufRead>(
+    xml: &mut XmlReader<R>,
     closing: QName,
     xml_buf: &mut Vec<u8>,
     text_buf: &mut Vec<u8>,
-) -> Result<Option<String>, XlsxError>
-where
-    RS: Read + Seek,
-{
+) -> Result<Option<String>, XlsxError> {
     let mut rich_buffer: Option<String> = None;
     let mut is_phonetic_text = false;
     loop {
