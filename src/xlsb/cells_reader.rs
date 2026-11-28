@@ -94,11 +94,11 @@ where
             let len = self.iter.fill_buffer(&mut self.buf)?;
             // The fixed-size part of the records that are read below.
             let min_len = match self.typ {
-                0x0000 => 4,                   // BrtRowHdr
-                0x0002 | 0x0007 => 12,         // BrtCellRk, BrtCellIsst
-                0x0003 | 0x0004 | 0x000A => 9, // BrtCellError, BrtCellBool, BrtFmlaBool
-                0x0005 | 0x0009 => 16,         // BrtCellReal, BrtFmlaNum
-                0x0006 | 0x0008 => 8,          // BrtCellSt, BrtFmlaString
+                0x0000 => 4,                            // BrtRowHdr
+                0x0002 | 0x0007 => 12,                  // BrtCellRk, BrtCellIsst
+                0x0003 | 0x0004 | 0x000A | 0x000B => 9, // BrtCellError, BrtCellBool, BrtFmlaBool, BrtFmlaError
+                0x0005 | 0x0009 => 16,                  // BrtCellReal, BrtFmlaNum
+                0x0006 | 0x0008 => 8,                   // BrtCellSt, BrtFmlaString
                 _ => 0,
             };
             check_record_len("cell record length", len, min_len)?;
@@ -137,7 +137,7 @@ where
                         format_excel_f64_ref(v, cell_format(self.formats, &self.buf), self.is_1904)
                     }
                 }
-                0x0003 => {
+                0x0003 | 0x000B => {
                     let error = match self.buf[8] {
                         0x00 => CellErrorType::Null,
                         0x07 => CellErrorType::Div0,
@@ -149,7 +149,7 @@ where
                         0x2B => CellErrorType::GettingData,
                         c => return Err(XlsbError::CellError(c)),
                     };
-                    // BrtCellError
+                    // BrtCellError or BrtFmlaError
                     DataRef::Error(error)
                 }
                 0x0004 | 0x000A => DataRef::Bool(self.buf[8] != 0), // BrtCellBool or BrtFmlaBool
