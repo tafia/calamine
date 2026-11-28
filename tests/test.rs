@@ -4433,7 +4433,7 @@ fn test_xls_dimensions_16_bytes() {
 #[test]
 fn test_xls_forged_dimensions() {
     // Test that an xls sheet with a forged DIMENSIONS record opens and returns
-    // its cell.
+    // its cell. See issue #806.
     let mut excel: Xls<_> = wb("forged_dimensions.xls");
     let range = excel.worksheet_range("Sheet1").unwrap();
     range_eq!(range, [[Bool(true)]]);
