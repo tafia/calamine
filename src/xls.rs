@@ -707,10 +707,8 @@ impl<RS: Read + Seek> Xls<RS> {
                     }
                     // 512: Dimensions
                     0x0200 => {
-                        let Dimensions { start, end } = parse_dimensions(r.data)?;
-                        let rows = (end.0 - start.0 + 1) as usize;
-                        let cols = (end.1 - start.1 + 1) as usize;
-                        cells.reserve(rows.saturating_mul(cols));
+                        let dimensions = parse_dimensions(r.data)?;
+                        cells.reserve(dimensions.len().min(8192) as usize);
                     }
                     //0x0201 => cells.push(parse_blank(r.data)?), // 513: Blank
                     0x0203 => cells.push(parse_number(r.data, &self.formats, self.is_1904)?), // 515: Number
@@ -1206,15 +1204,9 @@ fn parse_dimensions(r: &[u8]) -> Result<Dimensions, XlsError> {
         cf = 0;
     }
     if 1 <= rl && 1 <= cl {
-        Ok(Dimensions {
-            start: (rf, cf),
-            end: (rl - 1, cl - 1),
-        })
+        Ok(Dimensions::new((rf, cf), (rl - 1, cl - 1)))
     } else {
-        Ok(Dimensions {
-            start: (rf, cf),
-            end: (rf, cf),
-        })
+        Ok(Dimensions::new((rf, cf), (rf, cf)))
     }
 }
 
