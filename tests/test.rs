@@ -5222,6 +5222,33 @@ fn test_xls_cfb_difat_chain_does_not_oom() {
 }
 
 #[test]
+fn test_xls_boundsheet_offset_past_end() {
+    // Test that a sheet offset past the end of the workbook stream returns an
+    // error instead of panicking. See issue #818.
+    let path = test_path("boundsheet_offset_past_end.xls");
+    assert!(open_workbook::<Xls<_>, _>(path).is_err());
+}
+
+#[test]
+fn test_xls_short_global_records() {
+    // Test that zero-length global records return an error instead of
+    // panicking. See issue #818.
+    let cases = [
+        ("short_bof.xls", "BOF"),
+        ("short_codepage.xls", "CodePage"),
+        ("short_externsheet.xls", "ExternSheet"),
+    ];
+    for (name, want) in cases {
+        let path = test_path(name);
+        match open_workbook::<Xls<_>, _>(path) {
+            Err(XlsError::Len { typ, .. }) => assert_eq!(typ, want, "{name}"),
+            Err(e) => panic!("{name}: expected a length error, got {e}"),
+            Ok(_) => panic!("{name}: expected a length error"),
+        }
+    }
+}
+
+#[test]
 fn test_xlsx_deserialize_header_not_found() {
     // Test that building a deserializer with a header that isn't in the header
     // row return an error naming that header.
