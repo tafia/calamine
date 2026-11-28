@@ -44,6 +44,8 @@ typos  # cargo install typos-cli
   all/xlsx/xlsb/xls/ods/xlsm. For example `test_xlsb_truncated_name_record`. The
   test name shouldn't include the issue number.
 - Test files should not be generated on the fly in a test.
+- Don't use `rstest`. It is deprecated in this project and may be removed in
+  future.
 - Start each test with a comment saying what it tests. An issue reference, if
   any, goes at the end:
 
@@ -56,6 +58,7 @@ typos  # cargo install typos-cli
   }
   ```
 
+
 ## Commits and pull requests
 
 - Title the pull request `area: what the change does`, for example
@@ -66,4 +69,5 @@ typos  # cargo install typos-cli
 - Reference the issue in the description with `Fixes #NNN` or `Closes #NNN`.
 - If you make incremental changes due to review comments please rebase the
   changes back into the relevant commit.
+- Mark any requested changes as "Resolved".
 
