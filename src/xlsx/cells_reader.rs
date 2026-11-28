@@ -191,6 +191,7 @@ where
     cell_buf: Vec<u8>,
     value_bufs: ValueBufs,
     formulas: HashMap<usize, SharedFormula>,
+    array_formulas: Vec<SharedFormula>,
 }
 
 impl<'a, RS> XlsxCellReader<'a, RS>
@@ -249,6 +250,7 @@ where
             cell_buf: Vec::with_capacity(1024),
             value_bufs: ValueBufs::new(),
             formulas: HashMap::new(),
+            array_formulas: Vec::new(),
         })
     }
 
@@ -406,6 +408,7 @@ where
     fn read_formula_record(
         xml: &mut XlReader<'_, RS>,
         formulas: &mut HashMap<usize, SharedFormula>,
+        array_formulas: &mut Vec<SharedFormula>,
         e: &BytesStart<'_>,
         pos: (u32, u32),
         expand_shared_derived: bool,
@@ -466,13 +469,43 @@ where
             };
         }
 
+        // An array formula is stored on the top-left cell of its range, and the
+        // other cells in the range only hold values. Keep the formula so that
+        // it can be returned for those cells too.
+        if t_attr == Some("array") && expand_shared_derived {
+            if let (Some(range), Some(formula)) = (ref_attr, &formula) {
+                array_formulas.push(SharedFormula {
+                    formula: formula.clone(),
+                    range: get_dimension(range)?,
+                });
+            }
+        }
+
         Ok(formula.map(|formula| FormulaMetadata::Normal { formula }))
+    }
+
+    /// Return the array formula whose range contains `pos`, for a cell that has
+    /// no formula of its own.
+    fn array_formula_at(&mut self, pos: (u32, u32)) -> Option<String> {
+        if self.array_formulas.is_empty() {
+            return None;
+        }
+
+        // Rows are in ascending order, so an array formula whose range ends
+        // above this row isn't needed again.
+        self.array_formulas
+            .retain(|array| array.range.end.0 >= pos.0);
+        self.array_formulas
+            .iter()
+            .find(|array| array.range.contains(pos.0, pos.1))
+            .map(|array| array.formula.clone())
     }
 
     /// Return the next cell record, exposing cached/literal value plus expanded
     /// per-cell formula text. Shared-formula metadata is intentionally not
     /// exposed through this compatibility-oriented one-pass API; use
     /// [`Self::next_cell_with_formula_metadata`] when shared-formula metadata is needed.
+    /// An array formula is returned for every cell of its range.
     pub fn next_cell_with_formula(&mut self) -> Result<Option<XlsxCellFormula<'a>>, XlsxError> {
         Ok(self
             .next_cell_formula_record_impl(true)?
@@ -536,6 +569,7 @@ where
                                 formula = Self::read_formula_record(
                                     &mut self.xml,
                                     &mut self.formulas,
+                                    &mut self.array_formulas,
                                     &e,
                                     pos,
                                     expand_shared_derived,
@@ -562,6 +596,11 @@ where
                             _ => (),
                         }
                     }
+                    if formula.is_none() && expand_shared_derived {
+                        formula = self
+                            .array_formula_at(pos)
+                            .map(|formula| FormulaMetadata::Normal { formula });
+                    }
                     self.col_index += 1;
                     return Ok(Some(XlsxCellFormulaMetadataRecordInternal {
                         pos,
@@ -580,6 +619,8 @@ where
     }
 
     /// Return the next formula in XML stream order, expanding shared formulas.
+    ///
+    /// An array formula is returned for every cell of its range.
     pub fn next_formula(&mut self) -> Result<Option<Cell<String>>, XlsxError> {
         loop {
             self.buf.clear();
@@ -609,6 +650,7 @@ where
                                 let formula_record = Self::read_formula_record(
                                     &mut self.xml,
                                     &mut self.formulas,
+                                    &mut self.array_formulas,
                                     &e,
                                     pos,
                                     true,
@@ -624,6 +666,9 @@ where
                             Err(e) => return Err(XlsxError::Xml(e)),
                             _ => (),
                         }
+                    }
+                    if value.is_none() {
+                        value = self.array_formula_at(pos);
                     }
                     self.col_index += 1;
                     return Ok(Some(Cell::new(pos, value.unwrap_or_default())));

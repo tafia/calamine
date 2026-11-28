@@ -2513,6 +2513,41 @@ fn test_xls_formula_shared_formula_references() {
 }
 
 #[test]
+fn test_xls_formula_shared_and_array_formulas() {
+    // Test that formulas filled down a column are read from an xls file with
+    // their references adjusted for each cell, and that an array formula is
+    // returned for every cell of its range. Both should match the xlsx file
+    // saved from the same workbook.
+    // See pull request #712.
+    let mut xls: Xls<_> = wb("shared_formulas.xls");
+    let mut xlsx: Xlsx<_> = wb("shared_formulas.xlsx");
+
+    for sheet in ["Sheet1", "Data"] {
+        let formulas = xls.worksheet_formula(sheet).unwrap();
+        let expected = xlsx.worksheet_formula(sheet).unwrap();
+        for (row, col, formula) in expected.used_cells() {
+            let pos = (row as u32, col as u32);
+            assert_eq!(formulas.get_value(pos), Some(formula), "{sheet} {pos:?}");
+        }
+    }
+
+    let formulas = xls.worksheet_formula("Sheet1").unwrap();
+    assert_eq!(formulas.used_cells().count(), 1202);
+
+    let formula_at = |pos| formulas.get_value(pos).map(std::string::String::as_str);
+    assert_eq!(formula_at((0, 1)), Some("$A1*C$1+A1")); // B1.
+    assert_eq!(formula_at((0, 5)), Some("A1:A3*2")); // F1.
+    assert_eq!(formula_at((2, 5)), Some("A1:A3*2")); // F3.
+    assert_eq!(formula_at((199, 1)), Some("$A200*C$1+A200")); // B200.
+    assert_eq!(
+        formula_at((199, 3)),
+        Some("IF(A200>=100,A200>B200,A200<=C$1)") // D200.
+    );
+    assert_eq!(formula_at((199, 4)), Some("Data!B200+SUM(Data!$A$4:B200)")); // E200.
+    assert_eq!(formula_at((199, 6)), Some("A199-$A$1")); // G200.
+}
+
+#[test]
 fn test_xls_formula_values() {
     // Test that the cached values of formula cells are read correctly.
     // See issue #304.
@@ -2911,6 +2946,39 @@ fn test_xlsx_table_header_and_totals_rows() {
         let table = excel.table_by_name_ref(name).unwrap();
         assert!(table.data().is_empty(), "{name}");
     }
+}
+
+#[test]
+fn test_xlsx_array_formula() {
+    // Test that an array formula is returned for every cell of its range, and
+    // not only for the top-left cell where it is stored.
+    let mut excel: Xlsx<_> = wb("shared_formulas.xlsx");
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    assert_eq!(formulas.used_cells().count(), 1202);
+
+    let formula_at = |pos| formulas.get_value(pos).map(std::string::String::as_str);
+    assert_eq!(formula_at((0, 5)), Some("A1:A3*2")); // F1.
+    assert_eq!(formula_at((1, 5)), Some("A1:A3*2")); // F2.
+    assert_eq!(formula_at((2, 5)), Some("A1:A3*2")); // F3.
+    assert_eq!(formula_at((3, 5)), Some("")); // F4.
+
+    // The streaming reader also returns the formula with each cell's value.
+    let mut reader = excel.worksheet_cells_reader("Sheet1").unwrap();
+    let mut array_cells = Vec::new();
+    while let Some(cell) = reader.next_cell_with_formula().unwrap() {
+        if cell.pos.1 == 5 && cell.pos.0 < 4 {
+            array_cells.push((cell.pos, cell.value, cell.formula));
+        }
+    }
+    let formula = Some("A1:A3*2".to_string());
+    assert_eq!(
+        array_cells,
+        vec![
+            ((0, 5), DataRef::Float(2.0), formula.clone()),
+            ((1, 5), DataRef::Float(4.0), formula.clone()),
+            ((2, 5), DataRef::Float(6.0), formula),
+        ]
+    );
 }
 
 #[test]
