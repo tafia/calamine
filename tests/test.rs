@@ -1309,9 +1309,9 @@ fn test_xlsx_date_custom_format_with_quoted_text() {
 fn test_xlsx_date_custom_format_with_quoted_escape_chars() {
     // Test that `_`, `\` and `*` inside quoted text in a custom number format
     // are read as literals and don't consume the closing quote, which would
-    // invert the quoting of the rest of the format. See issue #828.
-    let mut xls: Xlsx<_> = wb("date_quoted_escape_chars.xlsx");
-    let range = xls.worksheet_range_at(0).unwrap().unwrap();
+    // invert the quoting of the rest of the format. See pull request #828.
+    let mut xlsx: Xlsx<_> = wb("date_quoted_escape_chars.xlsx");
+    let range = xlsx.worksheet_range_at(0).unwrap().unwrap();
 
     let date = DateTime(ExcelDateTime::new(
         40801.0,

@@ -25,7 +25,7 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
             // Inside quotes every char is literal text, including `\`, `_` and `*`.
             ('"', _, true, _, _) => is_quote = false,
             (_, _, true, _, _) => (),
-            // `\` escapes, `_` skips width, `*` fills; the next char is always a literal, not a format token.
+            // `\` escapes, `_` skips width and `*` fills, so the next char is always a literal, not a format token.
             ('_' | '\\' | '*', ..) => escaped = true,
             ('"', _, _, _, _) => is_quote = true,
             (';', ..) => return CellFormat::Other, // first format only
