@@ -21,6 +21,8 @@ use zip::read::{ZipArchive, ZipFile};
 use zip::result::ZipError;
 
 use crate::attrs::{decode_attr, RawAttributes};
+#[cfg(feature = "picture")]
+use crate::utils::picture_extension;
 use crate::utils::unescape_entity_to_buffer;
 use crate::vba::VbaProject;
 use crate::{
@@ -965,23 +967,13 @@ fn read_pictures<RS: Read + Seek>(
     let mut pics = Vec::new();
     for i in 0..zip.len() {
         let mut zfile = zip.by_index(i)?;
-        let zname = zfile.name()?;
-        // no Thumbnails
-        if zname.starts_with("Pictures") {
-            if let Some(ext) = zname.split('.').next_back() {
-                if [
-                    "emf", "wmf", "pict", "jpeg", "jpg", "png", "dib", "gif", "tiff", "eps", "bmp",
-                    "wpg",
-                ]
-                .contains(&ext)
-                {
-                    let ext = ext.to_string();
-                    let mut buf: Vec<u8> = Vec::new();
-                    zfile.read_to_end(&mut buf)?;
-                    pics.push((ext, buf));
-                }
-            }
-        }
+        // Only the Pictures folder, not Thumbnails.
+        let Some(ext) = picture_extension(zfile.name_raw(), b"Pictures") else {
+            continue;
+        };
+        let mut buf: Vec<u8> = Vec::new();
+        zfile.read_to_end(&mut buf)?;
+        pics.push((ext.to_string(), buf));
     }
     if pics.is_empty() {
         Ok(None)

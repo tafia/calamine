@@ -5688,3 +5688,26 @@ fn test_xlsx_unrecognized_error_value() {
     );
     assert_eq!(range.get_value((0, 0)).unwrap().to_string(), "#FOO!");
 }
+
+#[test]
+fn test_xlsx_non_utf8_zip_entry_name() {
+    // Test that a zip entry whose name isn't valid UTF-8 doesn't prevent the
+    // workbook from being read. The entry names are matched as bytes and never
+    // decoded, so the entry is ignored like any other unreferenced part.
+    let mut excel: Xlsx<_> = wb("non_utf8_zip_entry_name.xlsx");
+    let range = excel.worksheet_range("Sheet1").unwrap();
+
+    assert_eq!(range.get_size(), (3, 2));
+    assert_eq!(range.get_value((0, 0)), Some(&String("label".to_string())));
+    assert_eq!(range.get_value((0, 1)), Some(&String("value".to_string())));
+    assert_eq!(
+        range.get_value((1, 0)),
+        Some(&String("celsius".to_string()))
+    );
+    assert_eq!(range.get_value((1, 1)), Some(&Float(22.2222)));
+    assert_eq!(
+        range.get_value((2, 0)),
+        Some(&String("fahrenheit".to_string()))
+    );
+    assert_eq!(range.get_value((2, 1)), Some(&Float(72.0)));
+}
