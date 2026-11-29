@@ -5621,3 +5621,43 @@ fn test_all_from_sparse_cell_limit() {
         (10_000, 10_000)
     );
 }
+
+#[test]
+fn test_xlsx_newer_error_values() {
+    // Test that newer Excel error values stored as cached text are read from
+    // an xlsx file. See issue #754.
+    let mut xlsx: Xlsx<_> = wb("new_error_values.xlsx");
+    let range = xlsx.worksheet_range("Cached").unwrap();
+    let errors = [
+        Spill,
+        Calc,
+        Field,
+        Blocked,
+        Connect,
+        Busy,
+        Unknown,
+        Python,
+        GettingData,
+    ];
+    for (row, error) in errors.into_iter().enumerate() {
+        assert_eq!(range.get_value((row as u32 + 1, 1)), Some(&Error(error)));
+    }
+}
+
+#[test]
+fn test_xlsx_unrecognized_error_value() {
+    // Test that an error value that calamine doesn't recognise is returned as
+    // `Other` instead of failing the whole sheet. See issue #754.
+    let mut xlsx: Xlsx<_> = wb("unrecognized_error_value.xlsx");
+    let range = xlsx.worksheet_range("Sheet1").unwrap();
+    range_eq!(
+        range,
+        [
+            [Error(Other("#FOO!".to_string()))],
+            [Error(Other("#A&B!".to_string()))],
+            [Error(NA)],
+            [Float(1.0)],
+        ]
+    );
+    assert_eq!(range.get_value((0, 0)).unwrap().to_string(), "#FOO!");
+}

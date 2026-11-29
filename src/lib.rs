@@ -132,28 +132,64 @@ use crate::vba::VbaProject;
 /// An enum to represent all different errors that can appear as
 /// a value in a worksheet cell
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum CellErrorType {
-    /// Division by 0 error
+    /// Division by 0 error.
     Div0,
-    /// Unavailable value error
+
+    /// Unavailable value error.
     NA,
-    /// Invalid name error
+
+    /// Invalid name error.
     Name,
-    /// Null value error
+
+    /// Null value error.
     Null,
-    /// Number error
+
+    /// Number error.
     Num,
-    /// Invalid cell reference error
+
+    /// Invalid cell reference error.
     Ref,
-    /// Value error
+
+    /// Value error.
     Value,
-    /// Getting data
+
+    /// Getting data error.
     GettingData,
+
+    /// Spill range is blocked error (`#SPILL!`).
+    Spill,
+
+    /// Calculation error (`#CALC!`).
+    Calc,
+
+    /// Blocked access error (`#BLOCKED!`).
+    Blocked,
+
+    /// Unknown error (`#UNKNOWN!`).
+    Unknown,
+
+    /// Invalid field error (`#FIELD!`).
+    Field,
+
+    /// Connection error (`#CONNECT!`).
+    Connect,
+
+    /// Busy calculating error (`#BUSY!`).
+    Busy,
+
+    /// Python error (`#PYTHON!`).
+    Python,
+
+    /// An error value that calamine doesn't recognise, as it appears in the
+    /// file.
+    Other(String),
 }
 
 impl fmt::Display for CellErrorType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
-        match *self {
+        match self {
             CellErrorType::Div0 => write!(f, "#DIV/0!"),
             CellErrorType::NA => write!(f, "#N/A"),
             CellErrorType::Name => write!(f, "#NAME?"),
@@ -162,6 +198,15 @@ impl fmt::Display for CellErrorType {
             CellErrorType::Ref => write!(f, "#REF!"),
             CellErrorType::Value => write!(f, "#VALUE!"),
             CellErrorType::GettingData => write!(f, "#DATA!"),
+            CellErrorType::Spill => write!(f, "#SPILL!"),
+            CellErrorType::Calc => write!(f, "#CALC!"),
+            CellErrorType::Blocked => write!(f, "#BLOCKED!"),
+            CellErrorType::Unknown => write!(f, "#UNKNOWN!"),
+            CellErrorType::Field => write!(f, "#FIELD!"),
+            CellErrorType::Connect => write!(f, "#CONNECT!"),
+            CellErrorType::Busy => write!(f, "#BUSY!"),
+            CellErrorType::Python => write!(f, "#PYTHON!"),
+            CellErrorType::Other(e) => write!(f, "{e}"),
         }
     }
 }

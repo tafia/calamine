@@ -268,6 +268,15 @@ impl FromStr for CellErrorType {
             "#NUM!" => Ok(CellErrorType::Num),
             "#REF!" => Ok(CellErrorType::Ref),
             "#VALUE!" => Ok(CellErrorType::Value),
+            "#GETTING_DATA" | "#DATA!" => Ok(CellErrorType::GettingData),
+            "#SPILL!" => Ok(CellErrorType::Spill),
+            "#CALC!" => Ok(CellErrorType::Calc),
+            "#BLOCKED!" => Ok(CellErrorType::Blocked),
+            "#UNKNOWN!" => Ok(CellErrorType::Unknown),
+            "#FIELD!" => Ok(CellErrorType::Field),
+            "#CONNECT!" => Ok(CellErrorType::Connect),
+            "#BUSY!" => Ok(CellErrorType::Busy),
+            "#PYTHON!" => Ok(CellErrorType::Python),
             _ => Err(XlsxError::CellError(s.into())),
         }
     }
@@ -4597,6 +4606,33 @@ mod tests {
             CellErrorType::from_str("#VALUE!").unwrap(),
             CellErrorType::Value
         );
+    }
+
+    #[test]
+    fn test_parse_error_newer_values() {
+        // Test that newer Excel error values are parsed, and that they print
+        // the way Excel writes them.
+        let errors = [
+            ("#DATA!", CellErrorType::GettingData),
+            ("#SPILL!", CellErrorType::Spill),
+            ("#CALC!", CellErrorType::Calc),
+            ("#BLOCKED!", CellErrorType::Blocked),
+            ("#UNKNOWN!", CellErrorType::Unknown),
+            ("#FIELD!", CellErrorType::Field),
+            ("#CONNECT!", CellErrorType::Connect),
+            ("#BUSY!", CellErrorType::Busy),
+            ("#PYTHON!", CellErrorType::Python),
+        ];
+        for (text, error) in errors {
+            assert_eq!(CellErrorType::from_str(text).unwrap(), error);
+            assert_eq!(error.to_string(), text);
+        }
+
+        assert_eq!(
+            CellErrorType::from_str("#GETTING_DATA").unwrap(),
+            CellErrorType::GettingData
+        );
+        assert!(CellErrorType::from_str("#FOO!").is_err());
     }
 
     #[test]

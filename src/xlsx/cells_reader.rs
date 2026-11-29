@@ -15,7 +15,7 @@ use crate::{
     formats::{format_excel_f64_ref, CellFormat},
     style::Style,
     utils::{unescape_entity_to_buffer, unescape_xml},
-    Cell, XlsxError,
+    Cell, CellErrorType, XlsxError,
 };
 
 #[derive(Clone, Debug)]
@@ -728,7 +728,7 @@ where
             DataRef::Empty
         }
         "v" => match type_attr {
-            Some("n") | Some("s") | Some("b") | Some("e") | None => {
+            Some("n") | Some("s") | Some("b") | None => {
                 // These types are always plain ASCII (no CR/LF or entities), so we can
                 // parse directly from raw bytes, skipping `xml10_content()` + String
                 bufs.xml.clear();
@@ -743,7 +743,8 @@ where
                 val
             }
             _ => {
-                // Types that may contain entities, or need owned Strings (eg: "str", "d")
+                // Types that may contain entities, or need owned Strings (eg: "str", "d",
+                // or an "e" error value that isn't recognised)
                 bufs.value.clear();
                 loop {
                     bufs.xml.clear();
@@ -797,7 +798,13 @@ fn read_v<'s>(
         }
         Some("b") => read_bool(v),
         Some("d") => Ok(DataRef::DateTimeIso(v.to_string())),
-        Some("e") => Ok(DataRef::Error(v.parse()?)),
+        Some("e") => {
+            // Keep error values that aren't recognised, rather than failing the whole sheet.
+            let error = v
+                .parse()
+                .unwrap_or_else(|_| CellErrorType::Other(v.to_string()));
+            Ok(DataRef::Error(error))
+        }
         Some("str") => Ok(DataRef::String(unescape_xml(v).into_owned())),
         Some("n") | None => {
             if v.is_empty() {
