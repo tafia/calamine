@@ -3052,6 +3052,15 @@ fn test_xlsx_shared_formula_reversed() {
 }
 
 #[test]
+fn test_xlsx_shared_formula_large_index() {
+    // Test that shared formulas with a very large `si` index, including the
+    // largest 64-bit value, are read without a large allocation or a panic.
+    let mut excel: Xlsx<_> = wb("shared_formula_large_index.xlsx");
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    range_eq!(formulas, [["C1+1", "D1*2"], ["C2+1", "D2*2"]]);
+}
+
+#[test]
 fn test_xlsx_absolute_shared_formula() {
     // Test that absolute references in shared formulas are kept. B$1 dragged to
     // E3 should increment the column (B, C, D, E) but keep the row fixed at 1.
