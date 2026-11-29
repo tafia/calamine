@@ -2315,6 +2315,46 @@ fn test_xls_formula_sheet_references() {
 }
 
 #[test]
+fn test_xls_shared_formulas_and_comparison_operators() {
+    // Test that shared cell and range offsets resolve at each member cell,
+    // and that greater-than and greater-than-or-equal tokens stay distinct.
+    let mut excel: Xls<_> = wb("xls_shared_formula.xls");
+    let formulas = excel.worksheet_formula("Calculations").unwrap();
+    for r in 2..=25 {
+        assert_eq!(
+            formulas.get_value((r - 1, 1)).unwrap(),
+            &format!("A{r}+$C$1")
+        );
+    }
+    for r in 3..=25 {
+        assert_eq!(
+            formulas.get_value((r - 1, 4)).unwrap(),
+            &format!("SUM(A{}:$C{r})", r - 1)
+        );
+    }
+    assert_eq!(formulas.get_value((1, 3)).unwrap(), "'Ref table'!E128");
+    assert_eq!(
+        formulas.get_value((2, 3)).unwrap(),
+        "SUM('Ref table'!E128:E128)"
+    );
+    assert_eq!(formulas.get_value((3, 3)).unwrap(), "IF(A2>=1,7,0)");
+    assert_eq!(formulas.get_value((4, 3)).unwrap(), "IF(A2>1,7,0)");
+}
+
+#[test]
+fn test_xls_shared_formula_high_rows() {
+    // Test that BIFF8 shared references use all 16 row bits for both absolute
+    // positions and relative offsets. Excel writes both ranges as ShrFmla.
+    let mut excel: Xls<_> = wb("xls_shared_high_rows.xls");
+    let formulas = excel.worksheet_formula("Calculations").unwrap();
+    assert_eq!(formulas.get_value((20_003, 1)).unwrap(), "A20004+$D$1");
+    assert_eq!(
+        formulas.get_value((40_002, 2)).unwrap(),
+        "SUM(A20003:A20004)"
+    );
+}
+
+#[test]
 fn test_xls_formula_references() {
     // Test that relative, absolute and mixed cell and area references, on the
     // same sheet and on another sheet, are read from xls formulas.

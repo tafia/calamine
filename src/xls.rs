@@ -214,7 +214,7 @@ impl<RS: Read + Seek> Xls<RS> {
             {
                 Ok(stream) => stream,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Err(CfbError::StreamNotFound("Workbook".to_string()).into())
+                    return Err(CfbError::StreamNotFound("Workbook".to_string()).into());
                 }
                 Err(e) => return Err(cfb_err(e)),
             };
@@ -682,6 +682,8 @@ impl<RS: Read + Seek> Xls<RS> {
             let records = RecordIter { stream: sh };
             let mut cells = Vec::new();
             let mut formulas = Vec::new();
+            let mut shared_formulas = BTreeMap::new();
+            let mut shared_cells = Vec::new();
             let mut fmla_pos = (0, 0);
             let mut merge_cells = Vec::new();
             // Nested substreams (embedded charts) carry cell-like records; skip them.
@@ -747,13 +749,25 @@ impl<RS: Read + Seek> Xls<RS> {
                             // it will appear in 0x0207 record coming next
                             cells.push(Cell::new(fmla_pos, val));
                         }
+                        let encoded = &r.data[20..];
+                        let shared_anchor = if matches!(biff, Biff::Biff8) && r.data[14] & 0x08 != 0
+                        {
+                            shared_formula_anchor(encoded)
+                        } else {
+                            None
+                        };
+                        if let Some(anchor) = shared_anchor {
+                            shared_cells.push(((row, col), anchor));
+                            continue;
+                        }
                         let fmla = parse_formula(
-                            &r.data[20..],
+                            encoded,
                             &fmla_sheet_names,
                             &defined_names,
                             &xtis,
                             &encoding,
                             biff,
+                            None,
                         )
                         .unwrap_or_else(|e| {
                             debug!("{e}");
@@ -764,8 +778,36 @@ impl<RS: Read + Seek> Xls<RS> {
                         });
                         formulas.push(Cell::new(fmla_pos, fmla));
                     }
+                    0x04BC if matches!(biff, Biff::Biff8) => {
+                        if let Some(shared) = SharedFormula::parse(r.data) {
+                            let anchor = (fmla_pos.0 as u16, fmla_pos.1 as u16);
+                            if shared.contains(anchor) {
+                                shared_formulas.insert(anchor, shared);
+                            }
+                        }
+                    }
                     _ => (),
                 }
+            }
+            for (cell, anchor) in shared_cells {
+                let fmla = shared_formulas
+                    .get(&anchor)
+                    .filter(|shared| shared.contains(cell))
+                    .and_then(|shared| {
+                        parse_formula(
+                            shared.encoded,
+                            &fmla_sheet_names,
+                            &defined_names,
+                            &xtis,
+                            &encoding,
+                            biff,
+                            Some(cell),
+                        )
+                        .inspect_err(|error| debug!("Invalid shared formula at {cell:?}: {error}"))
+                        .ok()
+                    })
+                    .unwrap_or_default();
+                formulas.push(Cell::new((cell.0 as u32, cell.1 as u32), fmla));
             }
             let range = Range::from_sparse(cells);
             let formula = Range::from_sparse(formulas);
@@ -1625,6 +1667,64 @@ fn check_name_token_len(rgce: &[u8], len: usize) -> Result<(), XlsError> {
     Ok(())
 }
 
+/// The range and token stream of a ShrFmla record [MS-XLS 2.4.260].
+struct SharedFormula<'a> {
+    rows: std::ops::RangeInclusive<u16>,
+    cols: std::ops::RangeInclusive<u16>,
+    encoded: &'a [u8],
+}
+
+impl<'a> SharedFormula<'a> {
+    fn parse(data: &'a [u8]) -> Option<Self> {
+        let encoded = data.get(8..)?;
+        Some(Self {
+            rows: read_u16(data)..=read_u16(&data[2..]),
+            cols: u16::from(data[4])..=u16::from(data[5]),
+            encoded,
+        })
+    }
+
+    fn contains(&self, (row, col): (u16, u16)) -> bool {
+        self.rows.contains(&row) && self.cols.contains(&col)
+    }
+}
+
+fn shared_formula_anchor(encoded: &[u8]) -> Option<(u16, u16)> {
+    let [5, 0, 0x01, row_lo, row_hi, col_lo, col_hi, ..] = *encoded else {
+        return None;
+    };
+    Some((
+        u16::from_le_bytes([row_lo, row_hi]),
+        u16::from_le_bytes([col_lo, col_hi]),
+    ))
+}
+
+fn push_shared_cell_ref(row: u16, col: u16, origin: (u16, u16), formula: &mut String) {
+    // Relative coordinates wrap at the BIFF8 worksheet boundaries.
+    let row = if col & 0x8000 != 0 {
+        origin.0.wrapping_add(row)
+    } else {
+        row
+    };
+    let col = if col & 0x4000 != 0 {
+        (col & 0xFF00) | u16::from((origin.1 as u8).wrapping_add(col as u8))
+    } else {
+        col
+    };
+    push_cell_ref(row, col, formula);
+}
+
+fn formula_bytes(input: &[u8], count: usize) -> Result<(), XlsError> {
+    if input.len() < count {
+        return Err(XlsError::Len {
+            expected: count,
+            found: input.len(),
+            typ: "Formula token",
+        });
+    }
+    Ok(())
+}
+
 /// Formula parsing
 ///
 /// `CellParsedFormula` [MS-XLS 2.5.198.3]
@@ -1635,11 +1735,14 @@ fn parse_formula(
     xtis: &[Xti],
     encoding: &XlsEncoding,
     biff: Biff,
+    shared_cell: Option<(u16, u16)>,
 ) -> Result<String, XlsError> {
     let is_pre_biff8 = matches!(biff, Biff::Biff2 | Biff::Biff3 | Biff::Biff4 | Biff::Biff5);
     let mut stack = Vec::new();
     let mut formula = String::with_capacity(rgce.len());
+    formula_bytes(rgce, 2)?;
     let cce = read_u16(rgce) as usize;
+    formula_bytes(rgce, 2 + cce)?;
     rgce = &rgce[2..2 + cce];
     while !rgce.is_empty() {
         let ptg = rgce[0];
@@ -1647,6 +1750,7 @@ fn parse_formula(
         match ptg {
             0x3a | 0x5a | 0x7a => {
                 // PtgRef3d
+                formula_bytes(rgce, 6)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
                 formula.push_str(xti_sheet_name(ixti, xtis, sheets));
@@ -1656,6 +1760,7 @@ fn parse_formula(
             }
             0x3b | 0x5b | 0x7b => {
                 // PtgArea3d
+                formula_bytes(rgce, 10)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
                 formula.push_str(xti_sheet_name(ixti, xtis, sheets));
@@ -1667,6 +1772,7 @@ fn parse_formula(
             }
             0x3c | 0x5c | 0x7c => {
                 // PtfRefErr3d
+                formula_bytes(rgce, 6)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
                 formula.push_str(xti_sheet_name(ixti, xtis, sheets));
@@ -1676,6 +1782,7 @@ fn parse_formula(
             }
             0x3d | 0x5d | 0x7d => {
                 // PtgAreaErr3d
+                formula_bytes(rgce, 10)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
                 formula.push_str(xti_sheet_name(ixti, xtis, sheets));
@@ -1712,8 +1819,8 @@ fn parse_formula(
                     0x09 => "<",
                     0x0A => "<=",
                     0x0B => "=",
-                    0x0C => ">",
-                    0x0D => ">=",
+                    0x0C => ">=",
+                    0x0D => ">",
                     0x0E => "<>",
                     0x0F => " ",
                     0x10 => ",",
@@ -1776,9 +1883,11 @@ fn parse_formula(
                 }
             }
             0x18 => {
+                formula_bytes(rgce, 5)?;
                 rgce = &rgce[5..];
             }
             0x19 => {
+                formula_bytes(rgce, 3)?;
                 let etpg = rgce[0];
                 rgce = &rgce[1..];
                 match etpg {
@@ -1786,6 +1895,7 @@ fn parse_formula(
                     0x04 => {
                         // PtgAttrChoose
                         let n = read_u16(&rgce[..2]) as usize + 1;
+                        formula_bytes(rgce, 2 + 2 * n)?;
                         rgce = &rgce[2 + 2 * n..]; // ignore
                     }
                     0x10 => {
@@ -1817,6 +1927,7 @@ fn parse_formula(
                 }
             }
             0x1C => {
+                formula_bytes(rgce, 1)?;
                 stack.push(formula.len());
                 let err = rgce[0];
                 rgce = &rgce[1..];
@@ -1838,22 +1949,26 @@ fn parse_formula(
                 }
             }
             0x1D => {
+                formula_bytes(rgce, 1)?;
                 stack.push(formula.len());
                 formula.push_str(if rgce[0] == 0 { "FALSE" } else { "TRUE" });
                 rgce = &rgce[1..];
             }
             0x1E => {
+                formula_bytes(rgce, 2)?;
                 stack.push(formula.len());
                 write!(&mut formula, "{}", read_u16(rgce)).unwrap();
                 rgce = &rgce[2..];
             }
             0x1F => {
+                formula_bytes(rgce, 8)?;
                 stack.push(formula.len());
                 write!(&mut formula, "{}", read_f64(rgce)).unwrap();
                 rgce = &rgce[8..];
             }
             0x20 | 0x40 | 0x60 => {
                 // PtgArray: ignore
+                formula_bytes(rgce, 7)?;
                 stack.push(formula.len());
                 formula.push_str("{PtgArray}");
                 rgce = &rgce[7..];
@@ -1861,12 +1976,14 @@ fn parse_formula(
             0x21 | 0x22 | 0x41 | 0x42 | 0x61 | 0x62 => {
                 let (iftab, argc) = match ptg {
                     0x22 | 0x42 | 0x62 => {
+                        formula_bytes(rgce, 3)?;
                         let iftab = read_u16(&rgce[1..]) as usize;
                         let argc = rgce[0] as usize;
                         rgce = &rgce[3..];
                         (iftab, argc)
                     }
                     _ => {
+                        formula_bytes(rgce, 2)?;
                         let iftab = read_u16(rgce) as usize;
                         if iftab >= crate::utils::FTAB_LEN {
                             return Err(XlsError::IfTab(iftab));
@@ -1912,12 +2029,14 @@ fn parse_formula(
                 }
             }
             0x23 | 0x43 | 0x63 => {
-                let iname = read_u32(rgce) as usize - 1; // one-based
+                formula_bytes(rgce, 4)?;
+                let iname = read_u32(rgce).wrapping_sub(1) as usize; // one-based
                 stack.push(formula.len());
                 formula.push_str(names.get(iname).map_or("#REF!", |n| &*n.0));
                 rgce = &rgce[4..];
             }
             0x24 | 0x44 | 0x64 => {
+                formula_bytes(rgce, if is_pre_biff8 { 3 } else { 4 })?;
                 stack.push(formula.len());
                 if is_pre_biff8 {
                     // BIFF2-5 PtgRef: rw(2 bytes, 14-bit row + 2 rel flags) + col(1 byte)
@@ -1939,6 +2058,7 @@ fn parse_formula(
                 }
             }
             0x25 | 0x45 | 0x65 => {
+                formula_bytes(rgce, if is_pre_biff8 { 6 } else { 8 })?;
                 stack.push(formula.len());
                 if is_pre_biff8 {
                     // BIFF2-5 PtgArea: rwFirst(2) + rwLast(2) + colFirst(1) + colLast(1) = 6 bytes
@@ -1959,18 +2079,48 @@ fn parse_formula(
                     rgce = &rgce[8..];
                 }
             }
+            0x2C | 0x4C | 0x6C => {
+                let origin = shared_cell.ok_or(XlsError::Unrecognized {
+                    typ: "ptg",
+                    val: ptg,
+                })?;
+                formula_bytes(rgce, 4)?;
+                stack.push(formula.len());
+                push_shared_cell_ref(read_u16(rgce), read_u16(&rgce[2..]), origin, &mut formula);
+                rgce = &rgce[4..];
+            }
+            0x2D | 0x4D | 0x6D => {
+                let origin = shared_cell.ok_or(XlsError::Unrecognized {
+                    typ: "ptg",
+                    val: ptg,
+                })?;
+                formula_bytes(rgce, 8)?;
+                stack.push(formula.len());
+                push_shared_cell_ref(read_u16(rgce), read_u16(&rgce[4..]), origin, &mut formula);
+                formula.push(':');
+                push_shared_cell_ref(
+                    read_u16(&rgce[2..]),
+                    read_u16(&rgce[6..]),
+                    origin,
+                    &mut formula,
+                );
+                rgce = &rgce[8..];
+            }
             0x2A | 0x4A | 0x6A => {
+                formula_bytes(rgce, if is_pre_biff8 { 3 } else { 4 })?;
                 stack.push(formula.len());
                 formula.push_str("#REF!");
                 rgce = &rgce[if is_pre_biff8 { 3 } else { 4 }..];
             }
             0x2B | 0x4B | 0x6B => {
+                formula_bytes(rgce, if is_pre_biff8 { 6 } else { 8 })?;
                 stack.push(formula.len());
                 formula.push_str("#REF!");
                 rgce = &rgce[if is_pre_biff8 { 6 } else { 8 }..];
             }
             0x39 | 0x59 => {
                 // PfgNameX
+                formula_bytes(rgce, 6)?;
                 stack.push(formula.len());
                 formula.push_str("[PtgNameX]");
                 rgce = &rgce[6..];
@@ -2171,7 +2321,7 @@ mod tests {
         // cce = 8, then PtgStr(0x17) cch=6 "SCHUCH" - the literal ends the rgce.
         let mut rgce = vec![8u8, 0, 0x17, 6];
         rgce.extend_from_slice(b"SCHUCH");
-        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff5).unwrap();
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff5, None).unwrap();
         assert_eq!(f, "\"SCHUCH\"");
     }
 
@@ -2183,8 +2333,20 @@ mod tests {
         // cce = 9, then PtgStr(0x17) cch=6, grbit=0 (compressed), "SCHUCH".
         let mut rgce = vec![9u8, 0, 0x17, 6, 0];
         rgce.extend_from_slice(b"SCHUCH");
-        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8).unwrap();
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, None).unwrap();
         assert_eq!(f, "\"SCHUCH\"");
+    }
+
+    #[test]
+    fn test_xls_truncated_shared_formula_tokens() {
+        // Test that incomplete shared-formula and relative-reference records
+        // return errors and never index outside the bytes supplied.
+        let enc = XlsEncoding::from_codepage(1200).unwrap();
+        assert!(SharedFormula::parse(&[0; 7]).is_none());
+        assert!(shared_formula_anchor(&[5, 0, 1, 0, 0, 1]).is_none());
+        for rgce in [&[1, 0, 0x4C][..], &[3, 0, 0x4D, 0xFF, 0xFF]] {
+            assert!(parse_formula(rgce, &[], &[], &[], &enc, Biff::Biff8, Some((3, 1))).is_err());
+        }
     }
 
     // A truncated literal is an error, never a panic.
@@ -2194,6 +2356,6 @@ mod tests {
         // cce = 5 covers the whole token stream, but cch claims 6 bytes.
         let mut rgce = vec![5u8, 0, 0x17, 6];
         rgce.extend_from_slice(b"SCH");
-        parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff5).unwrap_err();
+        parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff5, None).unwrap_err();
     }
 }
