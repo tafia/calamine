@@ -841,9 +841,8 @@ impl<RS: Read + Seek> Xlsx<RS> {
     fn read_table_metadata(&mut self) -> Result<(), XlsxError> {
         let mut new_tables = Vec::new();
         for (sheet_name, sheet_path) in &self.sheets {
-            let last_folder_index = sheet_path.rfind('/').expect("should be in a folder");
-            let (base_folder, file_name) = sheet_path.split_at(last_folder_index);
-            let rel_path = format!("{base_folder}/_rels{file_name}.rels");
+            let base_folder = part_folder(sheet_path);
+            let rel_path = rels_path(sheet_path);
 
             let mut table_locations = Vec::new();
             let mut buf = Vec::with_capacity(64);
@@ -865,13 +864,9 @@ impl<RS: Read + Seek> Xlsx<RS> {
                                     Some(t) => decode_attr(t)?,
                                     None => String::new(),
                                 };
-                                if target.starts_with("../") {
+                                if let Some(target) = target.strip_prefix("../") {
                                     // Relative path.
-                                    let new_index =
-                                        base_folder.rfind('/').expect("Must be a parent folder");
-                                    let full_path =
-                                        format!("{}{}", &base_folder[..new_index], &target[2..]);
-                                    table_locations.push(full_path);
+                                    table_locations.push(parent_folder_target(base_folder, target));
                                 } else if let Some(stripped) = target.strip_prefix('/') {
                                     // Absolute path.
                                     table_locations.push(stripped.to_string());
@@ -3023,6 +3018,31 @@ impl<RS: Read + Seek> ReaderRef<RS> for Xlsx<RS> {
     }
 }
 
+/// Return the path of the relationships part for the part at `path`. For
+/// example, `xl/worksheets/_rels/sheet1.xml.rels` for
+/// `xl/worksheets/sheet1.xml`.
+fn rels_path(path: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((folder, file_name)) => format!("{folder}/_rels/{file_name}.rels"),
+        None => format!("_rels/{path}.rels"),
+    }
+}
+
+/// Return the folder of the part at `path`, or an empty string for a part at
+/// the root of the package.
+fn part_folder(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+/// Return the path of a relationship `target` that started with `../`, in the
+/// parent of `folder`.
+fn parent_folder_target(folder: &str, target: &str) -> String {
+    match part_folder(folder) {
+        "" => target.to_string(),
+        parent => format!("{parent}/{target}"),
+    }
+}
+
 // Resolve a relative path `target` against a `base` folder path.
 // E.g. base="xl/worksheets", target="../drawings/drawing1.xml" -> "xl/drawings/drawing1.xml".
 // Only handles one level of ".."; standard Excel files don't use deeper relative paths.
@@ -3694,8 +3714,8 @@ fn find_pivot_cache_definitions_from_pivot<RS>(
 where
     RS: Read + Seek,
 {
-    let (base_folder, file_name) = path.rsplit_once('/').expect("should be in a folder");
-    let rel_path = format!("{base_folder}/_rels/{file_name}.rels");
+    let base_folder = part_folder(path);
+    let rel_path = rels_path(path);
     let mut xml = match xml_reader(zip, &rel_path, cache) {
         None => return Err(XlsxError::FileNotFound(rel_path.to_owned())),
         Some(x) => x?,
@@ -3716,10 +3736,7 @@ where
                     (true, false) => {
                         if let Some(target) = target.strip_prefix("../") {
                             // this is an incomplete implementation, but should be good enough for excel
-                            let (parent, _) = base_folder
-                                .rsplit_once('/')
-                                .expect("Must be a parent folder");
-                            definitions_path.replace(format!("{parent}/{target}"));
+                            definitions_path.replace(parent_folder_target(base_folder, target));
                         } else if !target.is_empty() {
                             definitions_path.replace(target);
                         }
@@ -3754,8 +3771,7 @@ fn find_pivot_cache_records_from_definitions<RS>(
 where
     RS: Read + Seek,
 {
-    let (base_folder, file_name) = path.rsplit_once('/').expect("should be in a folder");
-    let rel_path = format!("{base_folder}/_rels/{file_name}.rels");
+    let rel_path = rels_path(path);
     let mut xml = match xml_reader(zip, rel_path.as_ref(), cache) {
         None => return Err(XlsxError::FileNotFound(rel_path.to_owned())),
         Some(x) => x?,
@@ -3814,9 +3830,8 @@ where
     let mut pivots_on_sheet = vec![];
     let mut buf = Vec::with_capacity(64);
 
-    let last_folder_index = sheet_path.rfind('/').expect("should be in a folder");
-    let (base_folder, file_name) = sheet_path.split_at(last_folder_index);
-    let rel_path = format!("{base_folder}/_rels{file_name}.rels");
+    let base_folder = part_folder(sheet_path);
+    let rel_path = rels_path(sheet_path);
 
     let mut xml = match xml_reader(zip, &rel_path, cache) {
         // Some sheets may not have relationships - okay for path to not exist.
@@ -3836,10 +3851,7 @@ where
                     };
                     if let Some(target) = target.strip_prefix("../") {
                         // this is an incomplete implementation, but should be good enough for excel
-                        let (parent, _) = base_folder
-                            .rsplit_once('/')
-                            .expect("Must be a parent folder");
-                        pivots_on_sheet.push(format!("{parent}/{target}"));
+                        pivots_on_sheet.push(parent_folder_target(base_folder, target));
                     } else if !target.is_empty() {
                         pivots_on_sheet.push(target);
                     }
