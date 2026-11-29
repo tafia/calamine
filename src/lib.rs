@@ -878,8 +878,9 @@ impl<T: CellType> Range<T> {
     ///
     /// # Panics
     ///
-    /// Panics if `start` > `end`.
-    ///
+    /// Panics if the row or column of `start` is greater than the row or column
+    /// of `end`, or if the number of cells in the range is larger than
+    /// `usize::MAX`.
     ///
     /// # Examples
     ///
@@ -900,11 +901,12 @@ impl<T: CellType> Range<T> {
     ///
     #[inline]
     pub fn new(start: (u32, u32), end: (u32, u32)) -> Range<T> {
-        assert!(start <= end, "invalid range bounds");
+        assert!(start.0 <= end.0 && start.1 <= end.1, "invalid range bounds");
+        let len = usize::try_from(Dimensions { start, end }.len()).expect("range is too large");
         Range {
             start,
             end,
-            inner: vec![T::default(); ((end.0 - start.0 + 1) * (end.1 - start.1 + 1)) as usize],
+            inner: vec![T::default(); len],
         }
     }
 
@@ -1544,6 +1546,12 @@ impl<T: CellType> Range<T> {
     /// used to get a subset of an existing range. However, if the new range is
     /// larger than the existing range the new cells will be filled with default
     /// values.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the row or column of `start` is greater than the row or column
+    /// of `end`, or if the number of cells in the range is larger than
+    /// `usize::MAX`.
     ///
     /// # Examples
     ///
