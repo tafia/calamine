@@ -11,7 +11,6 @@ use calamine::{
     Xls, XlsError, Xlsb, Xlsx, XlsxFormulaMetadata,
 };
 use calamine::{CellErrorType::*, Data};
-use rstest::rstest;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufReader, Cursor};
@@ -34,14 +33,18 @@ fn wb<R: Reader<BufReader<File>>>(name: &str) -> R {
 
 macro_rules! range_eq {
     ($range:expr, $right:expr) => {
+        range_eq!($range, $right, "")
+    };
+    ($range:expr, $right:expr, $context:expr) => {
         assert_eq!(
             $range.get_size(),
             ($right.len(), $right[0].len()),
-            "Size mismatch"
+            "Size mismatch{}",
+            $context
         );
         for (i, (rl, rr)) in $range.rows().zip($right.iter()).enumerate() {
             for (j, (cl, cr)) in rl.iter().zip(rr.iter()).enumerate() {
-                assert_eq!(cl, cr, "Mismatch at position ({}, {})", i, j);
+                assert_eq!(cl, cr, "Mismatch at position ({}, {}){}", i, j, $context);
             }
         }
     };
@@ -1181,58 +1184,73 @@ fn test_xlsx_date() {
     }
 }
 
-// Test that the East Asian built-in date formats are recognised. The first 19
-// rows use built-in formats 27-36 and 50-58 without explicit definitions. Each
-// row contains 45306, 0.5, and 45306.123456789. The xls fixture includes
-// integer RK and floating NUMBER records.
-#[rstest]
-#[case("date_east_asian.xlsx", Float(45306.0))]
-#[case("date_east_asian.xls", Int(45306))]
-fn test_all_date_east_asian_builtin_formats(#[case] test_file: &str, #[case] general_value: Data) {
-    let mut workbook = open_workbook_auto(test_path(test_file)).unwrap();
-    let range = workbook.worksheet_range_at(0).unwrap().unwrap();
-    let serial_values = [45306.0, 0.5, 45306.123456789];
+#[test]
+fn test_all_date_east_asian_builtin_formats() {
+    // Test that the East Asian built-in date formats are recognised. The first
+    // 19 rows use built-in formats 27-36 and 50-58 without explicit
+    // definitions. Each row contains 45306, 0.5, and 45306.123456789. The xls
+    // fixture includes integer RK and floating NUMBER records.
+    for (test_file, general_value) in [
+        ("date_east_asian.xlsx", Float(45306.0)),
+        ("date_east_asian.xls", Int(45306)),
+    ] {
+        let mut workbook = open_workbook_auto(test_path(test_file)).unwrap();
+        let range = workbook.worksheet_range_at(0).unwrap().unwrap();
+        let serial_values = [45306.0, 0.5, 45306.123456789];
 
-    for (row, format_id) in (27..=36).chain(50..=58).enumerate() {
-        for (column, value) in serial_values.iter().enumerate() {
-            let expected = DateTime(ExcelDateTime::new(
-                *value,
-                ExcelDateTimeType::DateTime,
-                false,
-            ));
+        for (row, format_id) in (27..=36).chain(50..=58).enumerate() {
+            for (column, value) in serial_values.iter().enumerate() {
+                let expected = DateTime(ExcelDateTime::new(
+                    *value,
+                    ExcelDateTimeType::DateTime,
+                    false,
+                ));
+                assert_eq!(
+                    range.get_value((row as u32, column as u32)),
+                    Some(&expected),
+                    "{test_file}: built-in format {format_id}, column {column}"
+                );
+            }
+        }
+
+        // General and a custom numeric format must preserve ordinary numbers.
+        for row in [19, 27] {
             assert_eq!(
-                range.get_value((row as u32, column as u32)),
-                Some(&expected),
-                "{test_file}: built-in format {format_id}, column {column}"
+                range.get_value((row, 0)),
+                Some(&general_value),
+                "{test_file}: row {row}"
+            );
+            assert_eq!(
+                range.get_value((row, 1)),
+                Some(&Float(0.5)),
+                "{test_file}: row {row}"
+            );
+            assert_eq!(
+                range.get_value((row, 2)),
+                Some(&Float(45306.123456789)),
+                "{test_file}: row {row}"
             );
         }
-    }
 
-    // General and a custom numeric format must preserve ordinary numbers.
-    for row in [19, 27] {
-        assert_eq!(range.get_value((row, 0)), Some(&general_value));
-        assert_eq!(range.get_value((row, 1)), Some(&Float(0.5)));
-        assert_eq!(range.get_value((row, 2)), Some(&Float(45306.123456789)));
-    }
-
-    // Standard formats 14/20/22, Chinese custom dates, and custom clock time
-    // all use the existing DateTime category. Format 46 and [h]:mm:ss are durations.
-    for (row, datetime_type) in [
-        (20, ExcelDateTimeType::DateTime),  // Built-in 14: date.
-        (21, ExcelDateTimeType::DateTime),  // Built-in 20: clock time.
-        (22, ExcelDateTimeType::DateTime),  // Built-in 22: date and time.
-        (23, ExcelDateTimeType::TimeDelta), // Built-in 46: elapsed time.
-        (24, ExcelDateTimeType::DateTime),  // Chinese custom date.
-        (25, ExcelDateTimeType::TimeDelta), // Custom [h]:mm:ss.
-        (26, ExcelDateTimeType::DateTime),  // Custom hh:mm:ss.
-    ] {
-        for (column, value) in serial_values.iter().enumerate() {
-            let expected = DateTime(ExcelDateTime::new(*value, datetime_type, false));
-            assert_eq!(
-                range.get_value((row, column as u32)),
-                Some(&expected),
-                "{test_file}: control row {row}, column {column}"
-            );
+        // Standard formats 14/20/22, Chinese custom dates, and custom clock time
+        // all use the existing DateTime category. Format 46 and [h]:mm:ss are durations.
+        for (row, datetime_type) in [
+            (20, ExcelDateTimeType::DateTime),  // Built-in 14: date.
+            (21, ExcelDateTimeType::DateTime),  // Built-in 20: clock time.
+            (22, ExcelDateTimeType::DateTime),  // Built-in 22: date and time.
+            (23, ExcelDateTimeType::TimeDelta), // Built-in 46: elapsed time.
+            (24, ExcelDateTimeType::DateTime),  // Chinese custom date.
+            (25, ExcelDateTimeType::TimeDelta), // Custom [h]:mm:ss.
+            (26, ExcelDateTimeType::DateTime),  // Custom hh:mm:ss.
+        ] {
+            for (column, value) in serial_values.iter().enumerate() {
+                let expected = DateTime(ExcelDateTime::new(*value, datetime_type, false));
+                assert_eq!(
+                    range.get_value((row, column as u32)),
+                    Some(&expected),
+                    "{test_file}: control row {row}, column {column}"
+                );
+            }
         }
     }
 }
@@ -3230,42 +3248,117 @@ fn test_xlsb_worksheet_range_ref() {
     );
 }
 
-#[rstest]
-#[case("header-row.xlsx", HeaderRow::FirstNonEmptyRow, (2, 0), (9, 3), &[Empty, Empty, String("Note 1".to_string()), Empty], 32)]
-#[case("header-row.xlsx", HeaderRow::Row(0), (0, 0), (9, 3), &[Empty, Empty, Empty, Empty], 40)]
-#[case("header-row.xlsx", HeaderRow::Row(8), (8, 0), (9, 3), &[String("Columns".to_string()), String("Column A".to_string()), String("Column B".to_string()), String("Column C".to_string())], 8)]
-#[case("temperature.xlsx", HeaderRow::FirstNonEmptyRow, (0, 0), (2, 1), &[String("label".to_string()), String("value".to_string())], 6)]
-#[case("temperature.xlsx", HeaderRow::Row(0), (0, 0), (2, 1), &[String("label".to_string()), String("value".to_string())], 6)]
-#[case("temperature-in-middle.xlsx", HeaderRow::FirstNonEmptyRow, (3, 1), (5, 2), &[String("label".to_string()), String("value".to_string())], 6)]
-#[case("temperature-in-middle.xlsx", HeaderRow::Row(0), (0, 1), (5, 2), &[Empty, Empty], 12)]
-fn test_xlsx_header_row(
-    #[case] fixture_path: &str,
-    #[case] header_row: HeaderRow,
-    #[case] expected_start: (u32, u32),
-    #[case] expected_end: (u32, u32),
-    #[case] expected_first_row: &[Data],
-    #[case] expected_total_cells: usize,
-) {
+#[test]
+fn test_xlsx_header_row() {
     // Test that the header row option sets the start of the range and the first
     // row returned.
-    let mut excel: Xlsx<_> = wb(fixture_path);
-    assert_eq!(
-        excel.sheets_metadata(),
-        &[Sheet {
-            name: "Sheet1".to_string(),
-            typ: SheetType::WorkSheet,
-            visible: SheetVisible::Visible
-        },]
-    );
+    struct TestCase<'a> {
+        fixture_path: &'a str,
+        header_row: HeaderRow,
+        expected_start: (u32, u32),
+        expected_end: (u32, u32),
+        expected_first_row: &'a [Data],
+        expected_total_cells: usize,
+    }
 
-    let range = excel
-        .with_header_row(header_row)
-        .worksheet_range("Sheet1")
-        .unwrap();
-    assert_eq!(range.start(), Some(expected_start));
-    assert_eq!(range.end(), Some(expected_end));
-    assert_eq!(range.rows().next().unwrap(), expected_first_row);
-    assert_eq!(range.cells().count(), expected_total_cells);
+    let test_cases = [
+        TestCase {
+            fixture_path: "header-row.xlsx",
+            header_row: HeaderRow::FirstNonEmptyRow,
+            expected_start: (2, 0),
+            expected_end: (9, 3),
+            expected_first_row: &[Empty, Empty, String("Note 1".to_string()), Empty],
+            expected_total_cells: 32,
+        },
+        TestCase {
+            fixture_path: "header-row.xlsx",
+            header_row: HeaderRow::Row(0),
+            expected_start: (0, 0),
+            expected_end: (9, 3),
+            expected_first_row: &[Empty, Empty, Empty, Empty],
+            expected_total_cells: 40,
+        },
+        TestCase {
+            fixture_path: "header-row.xlsx",
+            header_row: HeaderRow::Row(8),
+            expected_start: (8, 0),
+            expected_end: (9, 3),
+            expected_first_row: &[
+                String("Columns".to_string()),
+                String("Column A".to_string()),
+                String("Column B".to_string()),
+                String("Column C".to_string()),
+            ],
+            expected_total_cells: 8,
+        },
+        TestCase {
+            fixture_path: "temperature.xlsx",
+            header_row: HeaderRow::FirstNonEmptyRow,
+            expected_start: (0, 0),
+            expected_end: (2, 1),
+            expected_first_row: &[String("label".to_string()), String("value".to_string())],
+            expected_total_cells: 6,
+        },
+        TestCase {
+            fixture_path: "temperature.xlsx",
+            header_row: HeaderRow::Row(0),
+            expected_start: (0, 0),
+            expected_end: (2, 1),
+            expected_first_row: &[String("label".to_string()), String("value".to_string())],
+            expected_total_cells: 6,
+        },
+        TestCase {
+            fixture_path: "temperature-in-middle.xlsx",
+            header_row: HeaderRow::FirstNonEmptyRow,
+            expected_start: (3, 1),
+            expected_end: (5, 2),
+            expected_first_row: &[String("label".to_string()), String("value".to_string())],
+            expected_total_cells: 6,
+        },
+        TestCase {
+            fixture_path: "temperature-in-middle.xlsx",
+            header_row: HeaderRow::Row(0),
+            expected_start: (0, 1),
+            expected_end: (5, 2),
+            expected_first_row: &[Empty, Empty],
+            expected_total_cells: 12,
+        },
+    ];
+
+    for TestCase {
+        fixture_path,
+        header_row,
+        expected_start,
+        expected_end,
+        expected_first_row,
+        expected_total_cells,
+    } in test_cases
+    {
+        let context = format!("{fixture_path}: {header_row:?}");
+        let mut excel: Xlsx<_> = wb(fixture_path);
+        assert_eq!(
+            excel.sheets_metadata(),
+            &[Sheet {
+                name: "Sheet1".to_string(),
+                typ: SheetType::WorkSheet,
+                visible: SheetVisible::Visible
+            },],
+            "{context}"
+        );
+
+        let range = excel
+            .with_header_row(header_row)
+            .worksheet_range("Sheet1")
+            .unwrap();
+        assert_eq!(range.start(), Some(expected_start), "{context}");
+        assert_eq!(range.end(), Some(expected_end), "{context}");
+        assert_eq!(
+            range.rows().next().unwrap(),
+            expected_first_row,
+            "{context}"
+        );
+        assert_eq!(range.cells().count(), expected_total_cells, "{context}");
+    }
 }
 
 #[test]
@@ -3406,32 +3499,33 @@ fn test_ods_header_row() {
     assert_eq!(range.rows().next().unwrap(), &third_line);
 }
 
-#[rstest]
-#[case("single-empty.ods")]
-#[case("multi-empty.ods")]
-fn test_ods_repeated_empty_cells(#[case] fixture_path: &str) {
+#[test]
+fn test_ods_repeated_empty_cells() {
     // Test that single and multiple repeated empty rows in an ods file are
     // expanded.
-    let mut ods: Ods<_> = wb(fixture_path);
-    let range = ods.worksheet_range_at(0).unwrap().unwrap();
-    range_eq!(
-        range,
-        [
-            [String("StringCol".to_string())],
-            [String("bbb".to_string())],
-            [String("ccc".to_string())],
-            [String("ddd".to_string())],
-            [String("eee".to_string())],
-            [Empty],
-            [Empty],
-            [Empty],
-            [Empty],
-            [Empty],
-            [Empty],
-            [Empty],
-            [String("zzz".to_string())],
-        ]
-    );
+    for fixture_path in ["single-empty.ods", "multi-empty.ods"] {
+        let mut ods: Ods<_> = wb(fixture_path);
+        let range = ods.worksheet_range_at(0).unwrap().unwrap();
+        range_eq!(
+            range,
+            [
+                [String("StringCol".to_string())],
+                [String("bbb".to_string())],
+                [String("ccc".to_string())],
+                [String("ddd".to_string())],
+                [String("eee".to_string())],
+                [Empty],
+                [Empty],
+                [Empty],
+                [Empty],
+                [Empty],
+                [Empty],
+                [Empty],
+                [String("zzz".to_string())],
+            ],
+            format!(" in {fixture_path}")
+        );
+    }
 }
 
 #[test]
@@ -3459,32 +3553,46 @@ fn test_ods_tabs_line_breaks() {
     );
 }
 
-#[rstest]
-#[case(HeaderRow::Row(0), &[
-    [Empty, Empty],
-    [Empty, Empty],
-    [String("a".to_string()), Float(0.0)],
-    [String("b".to_string()), Float(1.0)]
-])]
-#[case(HeaderRow::Row(1), &[
-    [Empty, Empty],
-    [String("a".to_string()), Float(0.0)],
-    [String("b".to_string()), Float(1.0)]
-])]
-#[case(HeaderRow::Row(2), &[
-    [String("a".to_string()), Float(0.0)],
-    [String("b".to_string()), Float(1.0)]
-])]
-fn test_xlsx_no_header(#[case] header_row: HeaderRow, #[case] expected: &[[Data; 2]]) {
+#[test]
+fn test_xlsx_no_header() {
     // Test that the header row option on a sheet without a header skips the
     // rows above it.
-    let mut excel: Xlsx<_> = wb("no-header.xlsx");
-    let range = excel
-        .with_header_row(header_row)
-        .worksheet_range_at(0)
-        .unwrap()
-        .unwrap();
-    range_eq!(range, expected);
+    let test_cases: [(HeaderRow, &[[Data; 2]]); 3] = [
+        (
+            HeaderRow::Row(0),
+            &[
+                [Empty, Empty],
+                [Empty, Empty],
+                [String("a".to_string()), Float(0.0)],
+                [String("b".to_string()), Float(1.0)],
+            ],
+        ),
+        (
+            HeaderRow::Row(1),
+            &[
+                [Empty, Empty],
+                [String("a".to_string()), Float(0.0)],
+                [String("b".to_string()), Float(1.0)],
+            ],
+        ),
+        (
+            HeaderRow::Row(2),
+            &[
+                [String("a".to_string()), Float(0.0)],
+                [String("b".to_string()), Float(1.0)],
+            ],
+        ),
+    ];
+
+    for (header_row, expected) in test_cases {
+        let mut excel: Xlsx<_> = wb("no-header.xlsx");
+        let range = excel
+            .with_header_row(header_row)
+            .worksheet_range_at(0)
+            .unwrap()
+            .unwrap();
+        range_eq!(range, expected, format!(" for {header_row:?}"));
+    }
 }
 
 #[test]

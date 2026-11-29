@@ -44,8 +44,6 @@ typos  # cargo install typos-cli
   all/xlsx/xlsb/xls/ods/xlsm. For example `test_xlsb_truncated_name_record`. The
   test name shouldn't include the issue number.
 - Test files should not be generated on the fly in a test.
-- Don't use `rstest`. It is deprecated in this project and may be removed in
-  future.
 - Start each test with a comment saying what it tests. An issue reference, if
   any, goes at the end:
 
