@@ -4676,6 +4676,33 @@ fn test_xlsx_bool_cell_values() {
 // ============================================================================
 
 #[test]
+fn test_xlsx_style_shared_parts() {
+    // Test that styles that use the same font, borders and number format
+    // share them rather than holding their own copies. See issue #782.
+    let mut xlsx: Xlsx<_> = wb("style_shared_parts.xlsx");
+    let styles = xlsx.worksheet_style("Sheet1").unwrap();
+    let a1 = styles.get((0, 0)).unwrap();
+    let a2 = styles.get((1, 0)).unwrap();
+
+    let a1_font = a1.font.as_ref().unwrap();
+    assert!(a1_font.is_bold());
+    assert!(std::sync::Arc::ptr_eq(a1_font, a2.font.as_ref().unwrap()));
+    assert!(std::sync::Arc::ptr_eq(
+        a1.borders.as_ref().unwrap(),
+        a2.borders.as_ref().unwrap()
+    ));
+
+    let a1_number_format = a1.number_format.as_ref().unwrap();
+    assert_eq!(a1_number_format.format_code, "0.000");
+    assert!(std::sync::Arc::ptr_eq(
+        a1_number_format,
+        a2.number_format.as_ref().unwrap()
+    ));
+
+    assert_ne!(a1.fill, a2.fill);
+}
+
+#[test]
 fn test_xlsx_all_styles() {
     // Test that fonts, borders, fills, alignment and number formats are read
     // from the styles fixture.
