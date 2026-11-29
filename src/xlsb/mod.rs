@@ -35,63 +35,91 @@ use crate::{
     SheetVisible, WorkbookProperties,
 };
 
-/// A Xlsb specific error
+/// An enum for XLSB specific errors.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum XlsbError {
-    /// Io error
+    /// A wrapper for a variety of [`std::io::Error`] errors such as file
+    /// permissions when reading a file. This can be caused by a non-existent
+    /// file or parent directory or, commonly on Windows, if the file is already
+    /// open in Excel.
     Io(std::io::Error),
-    /// Zip error
+
+    /// A wrapper for a variety of [`zip::result::ZipError`] errors from
+    /// [`zip::ZipArchive`]. These relate to errors arising from reading the
+    /// file's zip container.
     Zip(zip::result::ZipError),
-    /// Xml error
+
+    /// A wrapper for a variety of [`quick_xml::Error`] XML parsing errors, but
+    /// most commonly for missing data in the target file.
     Xml(quick_xml::Error),
-    /// Xml attribute error
+
+    /// A wrapper for a variety of [`quick_xml::events::attributes::AttrError`]
+    /// errors related to attributes in XML elements.
     XmlAttr(quick_xml::events::attributes::AttrError),
-    /// Vba error
+
+    /// A general error when reading a VBA project from the file.
     Vba(crate::vba::VbaError),
 
-    /// Mismatch value
+    /// Unexpected value.
     Mismatch {
-        /// expected
+        /// The expected value.
         expected: &'static str,
-        /// found
+
+        /// The value found.
         found: u16,
     },
-    /// File not found
+
+    /// File not found in the zip container.
     FileNotFound(String),
-    /// Invalid formula, stack length too short
+
+    /// Invalid formula, the stack is too short.
     StackLen,
 
-    /// Unsupported type
+    /// Unsupported record type.
     UnsupportedType(u16),
-    /// Unsupported etpg
+
+    /// Unsupported extended token in a formula.
     Etpg(u8),
-    /// Unsupported iftab
+
+    /// Unsupported function index in a formula.
     IfTab(usize),
-    /// Unsupported `BErr`
+
+    /// Unsupported error value in a formula.
     BErr(u8),
-    /// Unsupported Ptg
+
+    /// Unsupported token in a formula.
     Ptg(u8),
-    /// Unsupported cell error code
+
+    /// Unrecognized cell error value.
     CellError(u8),
-    /// Wide str length too long
+
+    /// Wide string length is longer than the buffer.
     WideStr {
-        /// wide str length
+        /// The wide string length.
         ws_len: usize,
-        /// buffer length
+
+        /// The buffer length.
         buf_len: usize,
     },
-    /// Unrecognized data
+
+    /// Unrecognized value for a data type.
     Unrecognized {
-        /// data type
+        /// The data type.
         typ: &'static str,
-        /// value found
+
+        /// The value found.
         val: String,
     },
-    /// Workbook is password protected
+
+    /// Workbook is password protected.
     Password,
-    /// Worksheet not found
+
+    /// Specified worksheet was not found.
     WorksheetNotFound(String),
-    /// XML Encoding error
+
+    /// A wrapper for a variety of [`quick_xml::encoding::EncodingError`]
+    /// encoding errors.
     Encoding(quick_xml::encoding::EncodingError),
 
     /// File exceeds maximum cell count.

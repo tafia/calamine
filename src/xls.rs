@@ -26,65 +26,78 @@ use crate::{
     SheetType, SheetVisible, WorkbookProperties,
 };
 
+/// An enum for XLS specific errors.
 #[derive(Debug)]
-/// An enum to handle Xls specific errors
+#[non_exhaustive]
 pub enum XlsError {
-    /// Io error
+    /// A wrapper for a variety of [`std::io::Error`] errors such as file
+    /// permissions when reading a file. This can be caused by a non-existent
+    /// file or parent directory or, commonly on Windows, if the file is already
+    /// open in Excel.
     Io(std::io::Error),
-    /// Cfb error
+
+    /// An error when reading the compound file container of an XLS file or a
+    /// VBA project.
     Cfb(crate::cfb::CfbError),
-    /// Vba error
+
+    /// A general error when reading a VBA project from the file.
     Vba(crate::vba::VbaError),
 
-    /// Cannot parse formula, stack is too short
+    /// Invalid formula, the stack is too short.
     StackLen,
-    /// Unrecognized data
+
+    /// Unrecognized value for a data type.
     Unrecognized {
-        /// data type
+        /// The data type.
         typ: &'static str,
-        /// value found
+
+        /// The value found.
         val: u8,
     },
-    /// Workbook is password protected
+
+    /// Workbook is password protected.
     Password,
-    /// Invalid length
+
+    /// Invalid length.
     Len {
-        /// expected length
+        /// The expected length.
         expected: usize,
-        /// found length
+
+        /// The length found.
         found: usize,
-        /// length type
+
+        /// The length type.
         typ: &'static str,
     },
-    /// Continue Record is too short
+
+    /// Continue record is too short.
     ContinueRecordTooShort,
-    /// End of stream
+
+    /// Unexpected end of stream.
     EoStream(&'static str),
 
-    /// Invalid Formula
+    /// Invalid formula.
     InvalidFormula {
-        /// stack size
+        /// The stack size.
         stack_size: usize,
     },
-    /// Invalid or unknown iftab
+
+    /// Unsupported function index in a formula.
     IfTab(usize),
-    /// Invalid etpg
+
+    /// Unsupported extended token in a formula.
     Etpg(u8),
-    /// No vba project
+
+    /// No VBA project found.
     NoVba,
 
-    /// Invalid OfficeArt Record.
+    /// Invalid OfficeArt record.
     #[cfg(feature = "picture")]
     #[cfg_attr(docsrs, doc(cfg(feature = "picture")))]
     Art(&'static str),
 
-    /// Worksheet not found
+    /// Specified worksheet was not found.
     WorksheetNotFound(String),
-    /// Invalid iFmt value
-    InvalidFormat {
-        /// iFmt value, See 2.4.126 Format
-        ifmt: u16,
-    },
 
     /// File exceeds maximum cell count.
     CellLimitExceeded {
@@ -146,7 +159,6 @@ impl std::fmt::Display for XlsError {
             #[cfg(feature = "picture")]
             XlsError::Art(s) => write!(f, "Invalid art record '{s}'"),
             XlsError::WorksheetNotFound(name) => write!(f, "Worksheet '{name}' not found"),
-            XlsError::InvalidFormat { ifmt } => write!(f, "Invalid ifmt value: '{ifmt}'"),
         }
     }
 }

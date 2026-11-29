@@ -50,21 +50,22 @@ pub const MAX_ROWS: u32 = 1_048_576;
 /// Maximum number of columns allowed in an XLSX file.
 pub const MAX_COLUMNS: u32 = 16_384;
 
-/// An enum for Xlsx specific errors.
+/// An enum for XLSX specific errors.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum XlsxError {
     /// A wrapper for a variety of [`std::io::Error`] errors such as file
-    /// permissions when reading an XLSX file. This can be caused by a
-    /// non-existent file or parent directory or, commonly on Windows, if the
-    /// file is already open in Excel.
+    /// permissions when reading a file. This can be caused by a non-existent
+    /// file or parent directory or, commonly on Windows, if the file is already
+    /// open in Excel.
     Io(std::io::Error),
 
     /// A wrapper for a variety of [`zip::result::ZipError`] errors from
-    /// [`zip::ZipWriter`]. These relate to errors arising from reading the XLSX
-    /// file zip container.
+    /// [`zip::ZipArchive`]. These relate to errors arising from reading the
+    /// file's zip container.
     Zip(zip::result::ZipError),
 
-    /// A general error when reading a VBA project from an XLSX file.
+    /// A general error when reading a VBA project from the file.
     Vba(crate::vba::VbaError),
 
     /// A wrapper for a variety of [`quick_xml::Error`] XML parsing errors, but
@@ -93,7 +94,7 @@ pub enum XlsxError {
     /// Unexpected node in XML.
     UnexpectedNode(&'static str),
 
-    /// XML file not found in XLSX container.
+    /// File not found in the zip container.
     FileNotFound(String),
 
     /// Relationship file not found in XLSX container.
@@ -126,7 +127,7 @@ pub enum XlsxError {
     /// Unexpected XML element or attribute error.
     Unexpected(&'static str),
 
-    /// Unrecognized worksheet type or state.
+    /// Unrecognized value for a data type.
     Unrecognized {
         /// The data type.
         typ: &'static str,
@@ -135,7 +136,7 @@ pub enum XlsxError {
         val: String,
     },
 
-    /// Unrecognized cell error type.
+    /// Unrecognized cell error value.
     CellError(String),
 
     /// Workbook is password protected.

@@ -4,26 +4,35 @@
 
 //! A module to provide a convenient wrapper around all error types
 
-/// A struct to handle any error and a message
+/// An enum to handle any error from the readers, or a message.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
-    /// IO error
+    /// A wrapper for a variety of [`std::io::Error`] errors such as file
+    /// permissions when reading a file. This can be caused by a non-existent
+    /// file or parent directory or, commonly on Windows, if the file is already
+    /// open in Excel.
     Io(std::io::Error),
 
-    /// Ods specific error
+    /// An ODS specific error.
     Ods(crate::ods::OdsError),
-    /// xls specific error
+
+    /// An XLS specific error.
     Xls(crate::xls::XlsError),
-    /// xlsb specific error
+
+    /// An XLSB specific error.
     Xlsb(crate::xlsb::XlsbError),
-    /// xlsx specific error
+
+    /// An XLSX specific error.
     Xlsx(crate::xlsx::XlsxError),
-    /// vba specific error
+
+    /// A general error when reading a VBA project from the file.
     Vba(crate::vba::VbaError),
-    /// cfb specific error
+
+    /// A deserialization specific error.
     De(crate::de::DeError),
 
-    /// General error message
+    /// A general error message.
     Msg(&'static str),
 }
 

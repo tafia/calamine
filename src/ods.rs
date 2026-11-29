@@ -42,53 +42,75 @@ const MAX_META_XML_SIZE: u64 = 1024 * 1024;
 
 type OdsReader<'a, RS> = XmlReader<BufReader<ZipFile<'a, RS>>>;
 
-/// An enum for ods specific errors
+/// An enum for ODS specific errors.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum OdsError {
-    /// Io error
+    /// A wrapper for a variety of [`std::io::Error`] errors such as file
+    /// permissions when reading a file. This can be caused by a non-existent
+    /// file or parent directory or, commonly on Windows, if the file is already
+    /// open in Excel.
     Io(std::io::Error),
-    /// Zip error
+
+    /// A wrapper for a variety of [`zip::result::ZipError`] errors from
+    /// [`zip::ZipArchive`]. These relate to errors arising from reading the
+    /// file's zip container.
     Zip(zip::result::ZipError),
-    /// Xml error
+
+    /// A wrapper for a variety of [`quick_xml::Error`] XML parsing errors, but
+    /// most commonly for missing data in the target file.
     Xml(quick_xml::Error),
-    /// Xml attribute error
+
+    /// A wrapper for a variety of [`quick_xml::events::attributes::AttrError`]
+    /// errors related to attributes in XML elements.
     XmlAttr(quick_xml::events::attributes::AttrError),
-    /// Error while parsing string
+
+    /// A wrapper for a variety of [`std::string::ParseError`] errors when
+    /// parsing strings.
     Parse(std::string::ParseError),
-    /// Error while parsing integer
+
+    /// A wrapper for a variety of [`std::num::ParseIntError`] errors when
+    /// parsing integers.
     ParseInt(std::num::ParseIntError),
-    /// Error while parsing float
+
+    /// A wrapper for a variety of [`std::num::ParseFloatError`] errors when
+    /// parsing floats.
     ParseFloat(std::num::ParseFloatError),
-    /// Error while parsing bool
+
+    /// A wrapper for a variety of [`std::str::ParseBoolError`] errors when
+    /// parsing booleans.
     ParseBool(std::str::ParseBoolError),
 
-    /// Invalid MIME
+    /// Invalid MIME type.
     InvalidMime(Vec<u8>),
-    /// File not found
+
+    /// File not found in the zip container.
     FileNotFound(&'static str),
-    /// Unexpected end of file
+
+    /// Unexpected end of XML file, usually when an end tag is missing.
     Eof(&'static str),
-    /// Unexpected error
+
+    /// Unexpected value.
     Mismatch {
-        /// Expected
+        /// The expected value.
         expected: &'static str,
-        /// Found
+
+        /// The value found.
         found: String,
     },
-    /// Workbook is password protected
+
+    /// Workbook is password protected.
     Password,
-    /// Worksheet not found
+
+    /// Specified worksheet was not found.
     WorksheetNotFound(String),
 
-    /// XML attribute error
-    AttrError(quick_xml::events::attributes::AttrError),
-    /// XML encoding error
-    EncodingError(quick_xml::encoding::EncodingError),
-    /// File exceeds maximum cell count
+    /// File exceeds maximum cell count.
     CellLimitExceeded {
-        /// Number of cells requested
+        /// Number of cells requested.
         requested: usize,
-        /// Maximum allowed cells
+
+        /// Maximum allowed cells.
         max: usize,
     },
 }
@@ -128,8 +150,6 @@ impl std::fmt::Display for OdsError {
             }
             OdsError::Password => write!(f, "Workbook is password protected"),
             OdsError::WorksheetNotFound(name) => write!(f, "Worksheet '{name}' not found"),
-            OdsError::AttrError(e) => write!(f, "XML attribute Error: {e}"),
-            OdsError::EncodingError(e) => write!(f, "XML encoding Error: {e}"),
             OdsError::CellLimitExceeded { requested, max } => {
                 write!(
                     f,
@@ -149,8 +169,6 @@ impl std::error::Error for OdsError {
             OdsError::Parse(e) => Some(e),
             OdsError::ParseInt(e) => Some(e),
             OdsError::ParseFloat(e) => Some(e),
-            OdsError::AttrError(e) => Some(e),
-            OdsError::EncodingError(e) => Some(e),
             _ => None,
         }
     }

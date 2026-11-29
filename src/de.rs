@@ -10,31 +10,38 @@ use std::{fmt, slice, str};
 
 use super::{CellErrorType, CellType, Data, Range, Rows};
 
-/// A cell deserialization specific error enum
+/// An enum for deserialization specific errors.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum DeError {
-    /// Cell out of range
+    /// Cell out of range.
     CellOutOfRange {
-        /// Position tried
+        /// The position tried.
         try_pos: (u32, u32),
-        /// Minimum position
+
+        /// The minimum position.
         min_pos: (u32, u32),
     },
-    /// The cell value is an error
+
+    /// The cell value is an error.
     CellError {
-        /// Cell value error
+        /// The cell error value.
         err: CellErrorType,
-        /// Cell position
+
+        /// The cell position.
         pos: (u32, u32),
     },
-    /// Unexpected end of row
+
+    /// Unexpected end of row.
     UnexpectedEndOfRow {
-        /// Cell position
+        /// The cell position.
         pos: (u32, u32),
     },
-    /// Required header not found
+
+    /// Required header not found.
     HeaderNotFound(String),
-    /// Serde specific error
+
+    /// Serde specific error.
     Custom(String),
 }
 

@@ -19,30 +19,41 @@ use log::{debug, log_enabled, warn, Level};
 use crate::cfb::{CfbError, XlsEncoding};
 use crate::utils::read_u16;
 
-/// A VBA specific error enum
+/// An enum for VBA specific errors.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum VbaError {
-    /// Error comes from a cfb parsing
+    /// An error when reading the compound file container of an XLS file or a
+    /// VBA project.
     Cfb(crate::cfb::CfbError),
-    /// Io error
+
+    /// A wrapper for a variety of [`std::io::Error`] errors such as file
+    /// permissions when reading a file. This can be caused by a non-existent
+    /// file or parent directory or, commonly on Windows, if the file is already
+    /// open in Excel.
     Io(std::io::Error),
 
-    /// Cannot find module
+    /// Module not found.
     ModuleNotFound(String),
-    /// Generic unknown u16 value
+
+    /// Unknown value for a data type.
     Unknown {
-        /// error type
+        /// The data type.
         typ: &'static str,
-        /// value found
+
+        /// The value found.
         val: u16,
     },
-    /// Invalid libid format
+
+    /// Invalid library id format.
     LibId,
-    /// Invalid record id
+
+    /// Invalid record id.
     InvalidRecordId {
-        /// expected record id
+        /// The expected record id.
         expected: u16,
-        /// record if found
+
+        /// The record id found.
         found: u16,
     },
 }
