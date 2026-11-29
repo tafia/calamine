@@ -3845,6 +3845,37 @@ fn test_ods_unclosed_table() {
 }
 
 #[test]
+fn test_xlsx_table_cell_limit() {
+    // Test that a table whose range is larger than the cell limit returns an
+    // error instead of allocating its full range.
+    let mut excel: Xlsx<_> = wb("table_cell_limit.xlsx");
+    excel.load_tables().unwrap();
+
+    for name in ["Table1", "Table2"] {
+        assert!(
+            matches!(
+                excel.table_by_name(name),
+                Err(calamine::XlsxError::CellLimitExceeded { .. })
+            ),
+            "{name}"
+        );
+        assert!(
+            matches!(
+                excel.table_by_name_ref(name),
+                Err(calamine::XlsxError::CellLimitExceeded { .. })
+            ),
+            "{name}"
+        );
+    }
+
+    let table = excel.table_by_name("Table3").unwrap();
+    range_eq!(
+        table.data(),
+        [[Float(1.0)], [Float(2.0)], [Float(3.0)], [Float(4.0)]]
+    );
+}
+
+#[test]
 fn test_xlsx_table_part_paths() {
     // Test that tables are found for a sheet at the root of the package and
     // for a sheet in `xl/` whose table is outside it.
@@ -5923,4 +5954,12 @@ fn test_all_zip_local_header_mismatch_vba() {
     let path = test_path("zip_local_header_mismatch_vba.xlsb");
     let result = open_workbook::<Xlsb<_>, _>(path).and_then(|mut excel| excel.vba_project());
     assert!(matches!(result, Err(calamine::XlsbError::Zip(_))));
+}
+
+#[test]
+#[should_panic(expected = "invalid range bounds")]
+fn test_all_range_new_end_column_before_start() {
+    // Test that a range whose end column is before its start column panics,
+    // even though its end row is after its start row.
+    let _ = Range::<Data>::new((0, 5), (3, 1));
 }

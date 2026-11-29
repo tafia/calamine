@@ -36,7 +36,7 @@ use crate::vba::VbaProject;
 use crate::Picture;
 use crate::{
     Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, Range, Reader, ReaderRef, Sheet,
-    SheetType, SheetVisible, Table, WorkbookProperties,
+    SheetType, SheetVisible, Table, WorkbookProperties, MAX_CELLS,
 };
 pub use cells_reader::{
     XlsxCellFormula, XlsxCellFormulaMetadataRecord, XlsxCellReader, XlsxFormulaMetadata,
@@ -1524,6 +1524,17 @@ impl<RS: Read + Seek> Xlsx<RS> {
         let sheet_name = match_table_meta.1.clone();
         let columns = match_table_meta.2.clone();
         let dimensions = match_table_meta.3;
+
+        // The table's data range is allocated in full when it is read, so check
+        // its size first.
+        if let Some(dimensions) = dimensions {
+            if dimensions.len() > MAX_CELLS as u64 {
+                return Err(XlsxError::CellLimitExceeded {
+                    requested: usize::try_from(dimensions.len()).unwrap_or(usize::MAX),
+                    max: MAX_CELLS,
+                });
+            }
+        }
 
         Ok(TableMetadata {
             name,
