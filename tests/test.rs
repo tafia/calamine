@@ -3845,6 +3845,32 @@ fn test_ods_unclosed_table() {
 }
 
 #[test]
+fn test_xlsx_table_part_paths() {
+    // Test that tables are found for a sheet at the root of the package and
+    // for a sheet in `xl/` whose table is outside it.
+    let mut excel: Xlsx<_> = wb("table_part_paths.xlsx");
+    excel.load_tables().unwrap();
+    assert_eq!(excel.table_names_in_sheet("Root"), ["Table1"]);
+    assert_eq!(excel.table_names_in_sheet("Xl"), ["Table2"]);
+
+    for name in ["Table1", "Table2"] {
+        let table = excel.table_by_name(name).unwrap();
+        range_eq!(table.data(), [[Float(1.0)]]);
+    }
+}
+
+#[test]
+fn test_xlsx_pivot_table_part_paths() {
+    // Test that pivot tables are found for a sheet at the root of the package
+    // and for a sheet in `xl/` whose pivot table is outside it.
+    let mut excel: Xlsx<_> = wb("pivot_table_part_paths.xlsx");
+    let pivot_tables = excel.pivot_tables().unwrap();
+    let mut names = pivot_tables.get_pivot_tables_by_name_and_sheet();
+    names.sort();
+    assert_eq!(names, [("Root", "PivotTable1"), ("Xl", "PivotTable2")]);
+}
+
+#[test]
 fn test_xlsx_pivot_table_meta_data() {
     // Test that pivot tables are listed by sheet and name and that each table
     // has its own data.
