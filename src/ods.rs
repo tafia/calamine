@@ -22,8 +22,8 @@ use zip::result::ZipError;
 
 use crate::attrs::{decode_attr, RawAttributes};
 #[cfg(feature = "picture")]
-use crate::utils::picture_extension;
-use crate::utils::unescape_entity_to_buffer;
+use crate::utils::{picture_extension, zip_entry_by_index};
+use crate::utils::{unescape_entity_to_buffer, zip_entry_by_name};
 use crate::vba::VbaProject;
 use crate::{
     Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType, SheetVisible,
@@ -225,7 +225,7 @@ where
         let mut zip = ZipArchive::new(reader)?;
 
         // check mimetype
-        match zip.by_name("mimetype") {
+        match zip_entry_by_name(&mut zip, "mimetype") {
             Ok(mut f) => {
                 let mut buf = [0u8; 46];
                 f.read_exact(&mut buf)?;
@@ -331,7 +331,7 @@ struct Content {
 
 /// Check password protection
 fn check_for_password_protected<RS: Read + Seek>(zip: &mut ZipArchive<RS>) -> Result<(), OdsError> {
-    let mut reader = match zip.by_name("META-INF/manifest.xml") {
+    let mut reader = match zip_entry_by_name(zip, "META-INF/manifest.xml") {
         Ok(f) => {
             let mut r = XmlReader::from_reader(BufReader::new(f));
             let config = r.config_mut();
@@ -374,7 +374,7 @@ fn check_for_password_protected<RS: Read + Seek>(zip: &mut ZipArchive<RS>) -> Re
 
 /// Parses content.xml and store the result in `self.content`
 fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, OdsError> {
-    let mut reader = match zip.by_name("content.xml") {
+    let mut reader = match zip_entry_by_name(&mut zip, "content.xml") {
         Ok(f) => {
             let mut r = XmlReader::from_reader(BufReader::new(f));
             let config = r.config_mut();
@@ -863,7 +863,7 @@ where
 /// missing, oversized or unreadable part is ignored rather than preventing
 /// the workbook from being opened.
 fn read_meta_xml<RS: Read + Seek>(zip: &mut ZipArchive<RS>) -> Option<Vec<u8>> {
-    let mut f = match zip.by_name("meta.xml") {
+    let mut f = match zip_entry_by_name(zip, "meta.xml") {
         Ok(f) => f,
         Err(ZipError::FileNotFound) => return None,
         Err(e) => {
@@ -966,7 +966,7 @@ fn read_pictures<RS: Read + Seek>(
 ) -> Result<Option<Vec<(String, Vec<u8>)>>, OdsError> {
     let mut pics = Vec::new();
     for i in 0..zip.len() {
-        let mut zfile = zip.by_index(i)?;
+        let mut zfile = zip_entry_by_index(zip, i)?;
         // Only the Pictures folder, not Thumbnails.
         let Some(ext) = picture_extension(zfile.name_raw(), b"Pictures") else {
             continue;

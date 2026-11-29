@@ -25,9 +25,10 @@ use crate::attrs::{decode_attr, RawAttributes};
 use crate::datatype::DataRef;
 use crate::formats::{builtin_format_by_code, detect_custom_number_format, CellFormat};
 #[cfg(feature = "picture")]
-use crate::utils::picture_extension;
+use crate::utils::{picture_extension, zip_entry_by_index};
 use crate::utils::{
-    push_column, quote_sheet_name, read_f64, read_i32, read_u16, read_u32, read_usize, ZipPathCache,
+    push_column, quote_sheet_name, read_f64, read_i32, read_u16, read_u32, read_usize,
+    zip_entry_by_name, ZipPathCache,
 };
 use crate::vba::VbaProject;
 use crate::xlsx::{read_app_properties, read_core_properties, read_custom_properties};
@@ -229,7 +230,7 @@ impl<RS: Read + Seek> Xlsb<RS> {
     /// MS-XLSB
     fn read_relationships(&mut self) -> Result<HashMap<String, String>, XlsbError> {
         let mut relationships = HashMap::new();
-        match self.zip.by_name("xl/_rels/workbook.bin.rels") {
+        match zip_entry_by_name(&mut self.zip, "xl/_rels/workbook.bin.rels") {
             Ok(f) => {
                 let mut xml = XmlReader::from_reader(BufReader::new(f));
                 let config = xml.config_mut();
@@ -712,7 +713,7 @@ impl<RS: Read + Seek> Xlsb<RS> {
     fn read_pictures(&mut self) -> Result<(), XlsbError> {
         let mut pics = Vec::new();
         for i in 0..self.zip.len() {
-            let mut zfile = self.zip.by_index(i)?;
+            let mut zfile = zip_entry_by_index(&mut self.zip, i)?;
             let Some(ext) = picture_extension(zfile.name_raw(), b"xl/media") else {
                 continue;
             };
@@ -765,8 +766,10 @@ impl<RS: Read + Seek> Reader<RS> for Xlsb<RS> {
     }
 
     fn vba_project(&mut self) -> Result<Option<VbaProject>, XlsbError> {
-        let Some(mut f) = self.zip.by_name("xl/vbaProject.bin").ok() else {
-            return Ok(None);
+        let mut f = match zip_entry_by_name(&mut self.zip, "xl/vbaProject.bin") {
+            Ok(f) => f,
+            Err(ZipError::FileNotFound) => return Ok(None),
+            Err(e) => return Err(e.into()),
         };
 
         let mut buf = Vec::new();
