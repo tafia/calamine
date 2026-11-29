@@ -20,7 +20,6 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
 use zip::read::{ZipArchive, ZipFile};
-use zip::result::ZipError;
 
 use crate::attrs::{decode_attr, local_name_matches, RawAttributes};
 use crate::datatype::DataRef;
@@ -28,9 +27,9 @@ use crate::formats::{
     builtin_format_by_id, builtin_format_code_by_id, detect_custom_number_format, CellFormat,
 };
 use crate::style::{Borders, Color, Fill, Font, NumberFormat, Style, StyleRange};
-use crate::utils::{
-    build_zip_path_cache, cached_zip_path, unescape_entity_to_buffer, unescape_xml,
-};
+#[cfg(feature = "picture")]
+use crate::utils::{normalize_zip_path, picture_extension};
+use crate::utils::{unescape_entity_to_buffer, unescape_xml, ZipPathCache};
 use crate::vba::VbaProject;
 #[cfg(feature = "picture")]
 use crate::Picture;
@@ -316,8 +315,8 @@ pub struct Xlsx<RS> {
     merged_regions: Option<Vec<(String, String, Dimensions)>>,
     /// Reader options
     options: XlsxOptions,
-    /// Cached ZIP path lookups (lowercased normalized -> original).
-    zip_path_cache: HashMap<String, String>,
+    /// Lookup table from a part path to its zip entry.
+    zip_path_cache: ZipPathCache,
 }
 
 /// Xlsx reader options
@@ -952,27 +951,17 @@ impl<RS: Read + Seek> Xlsx<RS> {
     // Read pictures and their DrawingML/rich-data anchor positions.
     #[cfg(feature = "picture")]
     fn read_pictures(&mut self) -> Result<(), XlsxError> {
-        let mut media: HashMap<String, (String, Vec<u8>)> = HashMap::new();
+        let mut media: MediaMap = HashMap::new();
         let media_path = format!("{}media", self.xl_path);
         for i in 0..self.zip.len() {
             let mut zfile = self.zip.by_index(i)?;
-            let zname = zfile.name()?;
-            if zname.starts_with(&media_path) {
-                if let Some(ext) = zname.split('.').next_back() {
-                    if [
-                        "emf", "wmf", "pict", "jpeg", "jpg", "png", "dib", "gif", "tiff", "eps",
-                        "bmp", "wpg",
-                    ]
-                    .contains(&ext)
-                    {
-                        let norm = zname.to_ascii_lowercase();
-                        let ext = ext.to_string();
-                        let mut buf: Vec<u8> = Vec::new();
-                        zfile.read_to_end(&mut buf)?;
-                        media.insert(norm, (ext, buf));
-                    }
-                }
-            }
+            let Some(ext) = picture_extension(zfile.name_raw(), media_path.as_bytes()) else {
+                continue;
+            };
+            let norm = normalize_zip_path(zfile.name_raw());
+            let mut buf: Vec<u8> = Vec::new();
+            zfile.read_to_end(&mut buf)?;
+            media.insert(norm, (ext.to_string(), buf));
         }
 
         if media.is_empty() {
@@ -982,7 +971,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
         let mut pics: Vec<Picture> = Vec::new();
 
         // Track which media paths we've already assigned to an anchor.
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen: HashSet<Vec<u8>> = HashSet::new();
 
         // Parse DrawingML anchors for each sheet.
         for sheet_idx in 0..self.sheets.len() {
@@ -1032,7 +1021,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
                 let draw_file = &drawing_path[draw_last_slash..];
                 let draw_rel_path = format!("{draw_base}/_rels{draw_file}.rels");
 
-                let mut rid_to_media: HashMap<String, String> = HashMap::new();
+                let mut rid_to_media: HashMap<String, Vec<u8>> = HashMap::new();
                 {
                     let mut xml =
                         match xml_reader(&mut self.zip, &draw_rel_path, &self.zip_path_cache) {
@@ -1055,8 +1044,9 @@ impl<RS: Read + Seek> Xlsx<RS> {
                                                 Some(t) => decode_attr(t)?,
                                                 None => String::new(),
                                             };
-                                            let norm = resolve_path(draw_base, &target)
-                                                .to_ascii_lowercase();
+                                            let norm = normalize_zip_path(
+                                                resolve_path(draw_base, &target).as_bytes(),
+                                            );
                                             rid_to_media.insert(id, norm);
                                         }
                                     }
@@ -1189,12 +1179,12 @@ impl<RS: Read + Seek> Xlsx<RS> {
     #[cfg(feature = "picture")]
     fn read_rich_data_pictures(
         &mut self,
-        media: &HashMap<String, (String, Vec<u8>)>,
-        seen: &mut HashSet<String>,
+        media: &MediaMap,
+        seen: &mut HashSet<Vec<u8>>,
         pics: &mut Vec<Picture>,
     ) -> Result<(), XlsxError> {
         // Get rId -> normalized media path from richValueRel.xml.rels.
-        let mut rid_to_media: HashMap<String, String> = HashMap::new();
+        let mut rid_to_media: HashMap<String, Vec<u8>> = HashMap::new();
         {
             let path = "xl/richData/_rels/richValueRel.xml.rels";
             let mut xml = match xml_reader(&mut self.zip, path, &self.zip_path_cache) {
@@ -1217,8 +1207,9 @@ impl<RS: Read + Seek> Xlsx<RS> {
                                         Some(t) => decode_attr(t)?,
                                         None => String::new(),
                                     };
-                                    let norm =
-                                        resolve_path("xl/richData", &target).to_ascii_lowercase();
+                                    let norm = normalize_zip_path(
+                                        resolve_path("xl/richData", &target).as_bytes(),
+                                    );
                                     rid_to_media.insert(id, norm);
                                 }
                             }
@@ -1236,7 +1227,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
         }
 
         // Get ordered list of rIds from richValueRel.xml, index -> media path.
-        let mut idx_to_media: Vec<String> = Vec::new();
+        let mut idx_to_media: Vec<Vec<u8>> = Vec::new();
         {
             let path = "xl/richData/richValueRel.xml";
             let mut xml = match xml_reader(&mut self.zip, path, &self.zip_path_cache) {
@@ -2613,7 +2604,7 @@ impl Hyperlink {
 fn read_sheet_hyperlink_rels<RS>(
     zip: &mut ZipArchive<RS>,
     sheet_path: &str,
-    cache: &HashMap<String, String>,
+    cache: &ZipPathCache,
 ) -> Result<HashMap<String, String>, XlsxError>
 where
     RS: Read + Seek,
@@ -2829,7 +2820,7 @@ impl<RS: Read + Seek> Reader<RS> for Xlsx<RS> {
         check_for_password_protected(&mut reader)?;
 
         let zip = ZipArchive::new(reader)?;
-        let zip_path_cache = build_zip_path_cache(&zip)?;
+        let zip_path_cache = ZipPathCache::new(&zip);
         let mut xlsx = Xlsx {
             zip,
             xl_path: "xl/".to_string(),
@@ -3050,14 +3041,18 @@ fn col_from_cell_ref(cell_ref: &str) -> u32 {
     col.saturating_sub(1)
 }
 
+// The pictures in the `xl/media` folder keyed by their normalized zip entry
+// name, with the file extension and the image data.
+#[cfg(feature = "picture")]
+type MediaMap = HashMap<Vec<u8>, (String, Vec<u8>)>;
+
+// Open an XML part of the workbook. Returns `None` if the part doesn't exist.
 pub(crate) fn xml_reader<'a, RS: Read + Seek>(
     zip: &'a mut ZipArchive<RS>,
     path: &str,
-    cache: &HashMap<String, String>,
+    cache: &ZipPathCache,
 ) -> Option<Result<XlReader<'a, RS>, XlsxError>> {
-    let zip_path = cached_zip_path(cache, path);
-
-    match zip.by_name(zip_path) {
+    match cache.by_path(zip, path)? {
         Ok(f) => {
             let mut r = XmlReader::from_reader(BufReader::new(f));
             let config = r.config_mut();
@@ -3067,7 +3062,6 @@ pub(crate) fn xml_reader<'a, RS: Read + Seek>(
             config.expand_empty_elements = true;
             Some(Ok(r))
         }
-        Err(ZipError::FileNotFound) => None,
         Err(e) => Some(Err(e.into())),
     }
 }
@@ -3684,7 +3678,7 @@ fn item_value(e: &BytesStart) -> Result<Value, quick_xml::events::attributes::At
 fn find_pivot_cache_definitions_from_pivot<RS>(
     zip: &mut zip::ZipArchive<RS>,
     path: &str,
-    cache: &HashMap<String, String>,
+    cache: &ZipPathCache,
 ) -> Result<String, XlsxError>
 where
     RS: Read + Seek,
@@ -3743,7 +3737,7 @@ where
 fn find_pivot_cache_records_from_definitions<RS>(
     zip: &mut zip::ZipArchive<RS>,
     path: &str,
-    cache: &HashMap<String, String>,
+    cache: &ZipPathCache,
     cache_path: &str,
 ) -> Result<String, XlsxError>
 where
@@ -3801,7 +3795,7 @@ where
 fn find_pivot_table_paths_from_sheet<RS>(
     zip: &mut zip::ZipArchive<RS>,
     sheet_path: &str,
-    cache: &HashMap<String, String>,
+    cache: &ZipPathCache,
 ) -> Result<Vec<String>, XlsxError>
 where
     RS: Read + Seek,
@@ -3854,7 +3848,7 @@ where
 fn find_pivot_name_from_pivot_path<RS>(
     zip: &mut zip::ZipArchive<RS>,
     pivot_path: &str,
-    cache: &HashMap<String, String>,
+    cache: &ZipPathCache,
 ) -> Result<String, XlsxError>
 where
     RS: Read + Seek,
@@ -4247,7 +4241,7 @@ impl<'a, RS: Read + Seek + 'a> Iterator for PivotCacheIter<'a, RS> {
 pub(crate) fn read_core_properties<RS: Read + Seek>(
     zip: &mut ZipArchive<RS>,
     props: &mut WorkbookProperties,
-    cache: &HashMap<String, String>,
+    cache: &ZipPathCache,
 ) -> Result<(), XlsxError> {
     let Some(xml) = xml_reader(zip, "docProps/core.xml", cache) else {
         return Ok(());
@@ -4334,7 +4328,7 @@ pub(crate) fn read_core_properties<RS: Read + Seek>(
 pub(crate) fn read_app_properties<RS: Read + Seek>(
     zip: &mut ZipArchive<RS>,
     props: &mut WorkbookProperties,
-    cache: &HashMap<String, String>,
+    cache: &ZipPathCache,
 ) -> Result<(), XlsxError> {
     let Some(xml) = xml_reader(zip, "docProps/app.xml", cache) else {
         return Ok(());
@@ -4417,7 +4411,7 @@ enum DocProperty {
 pub(crate) fn read_custom_properties<RS: Read + Seek>(
     zip: &mut ZipArchive<RS>,
     props: &mut WorkbookProperties,
-    cache: &HashMap<String, String>,
+    cache: &ZipPathCache,
 ) -> Result<(), XlsxError> {
     let Some(xml) = xml_reader(zip, "docProps/custom.xml", cache) else {
         return Ok(());
@@ -5155,7 +5149,7 @@ mod tests {
         let zip_size = zip_writer.finish().unwrap().position() as usize;
 
         let zip = ZipArchive::new(std::io::Cursor::new(&buf[..zip_size])).unwrap();
-        let zip_path_cache = build_zip_path_cache(&zip).unwrap();
+        let zip_path_cache = ZipPathCache::new(&zip);
         let mut xlsx = Xlsx {
             zip,
             xl_path: "xl/".to_string(),
@@ -5208,7 +5202,7 @@ mod tests {
         let zip_data = zip_writer.finish().unwrap().into_inner();
 
         let zip = ZipArchive::new(std::io::Cursor::new(zip_data)).unwrap();
-        let zip_path_cache = build_zip_path_cache(&zip).unwrap();
+        let zip_path_cache = ZipPathCache::new(&zip);
         let mut xlsx = Xlsx {
             zip,
             xl_path: "xl/".to_string(),

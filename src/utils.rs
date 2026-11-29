@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek};
 
 use quick_xml::{escape::resolve_xml_entity, events::BytesRef};
-use zip::read::ZipArchive;
+use zip::read::{ZipArchive, ZipFile};
 use zip::result::ZipResult;
 
 const UNICODE_ESCAPE_LENGTH: usize = 7; // Length of _xHHHH_.
@@ -327,23 +327,69 @@ fn parse_xml_escape(original: &str, index: usize) -> Option<u16> {
     u16::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
 }
 
-/// Build a lookup cache mapping lowercased normalized paths to original ZIP entry names.
-pub fn build_zip_path_cache<RS: Read + Seek>(
-    zip: &ZipArchive<RS>,
-) -> ZipResult<HashMap<String, String>> {
-    let mut cache = HashMap::with_capacity(zip.len());
-    for zip_path in zip.file_names() {
-        let zip_path = zip_path?;
-        let normalized = zip_path.replace('\\', "/").to_ascii_lowercase();
-        cache.insert(normalized, zip_path.to_string());
+/// Lookup table from a workbook part path to the index of its zip entry.
+///
+/// Part paths are matched case-insensitively and with either path separator.
+/// The entry names are matched as bytes and never decoded: the paths that are
+/// looked up come from UTF-8 XML, so a path can only match an entry whose raw
+/// name is the same bytes. An entry whose name isn't valid UTF-8 cannot match
+/// anything and doesn't affect the lookup of the other entries.
+pub(crate) struct ZipPathCache(HashMap<Vec<u8>, usize>);
+
+impl ZipPathCache {
+    /// Build the lookup table for a zip archive.
+    pub(crate) fn new<RS: Read + Seek>(zip: &ZipArchive<RS>) -> Self {
+        let cache = zip
+            .file_names_raw()
+            .enumerate()
+            .map(|(index, name)| (normalize_zip_path(name), index))
+            .collect();
+
+        Self(cache)
     }
-    Ok(cache)
+
+    /// Open the zip entry for a part path. Returns `None` if the archive has
+    /// no entry with that path.
+    pub(crate) fn by_path<'a, RS: Read + Seek>(
+        &self,
+        zip: &'a mut ZipArchive<RS>,
+        path: &str,
+    ) -> Option<ZipResult<ZipFile<'a, RS>>> {
+        let index = *self.0.get(&normalize_zip_path(path.as_bytes()))?;
+
+        Some(zip.by_index(index))
+    }
 }
 
-/// Look up a path in the cache, falling back to the path itself.
-pub fn cached_zip_path<'a>(cache: &'a HashMap<String, String>, path: &'a str) -> &'a str {
-    let key = path.to_ascii_lowercase();
-    cache.get(&key).map(|s| s.as_str()).unwrap_or(path)
+/// Normalize a zip entry name or part path for lookup: lowercase ASCII with
+/// `/` as the path separator. Non-ASCII bytes are left as they are.
+pub(crate) fn normalize_zip_path(path: &[u8]) -> Vec<u8> {
+    path.iter()
+        .map(|&byte| match byte {
+            b'\\' => b'/',
+            _ => byte.to_ascii_lowercase(),
+        })
+        .collect()
+}
+
+/// Return the file extension of a zip entry if the entry is in the picture
+/// folder of the workbook (`xl/media` for xlsx, `Pictures` for ods) and has
+/// one of the picture file extensions.
+#[cfg(feature = "picture")]
+pub(crate) fn picture_extension(name: &[u8], folder: &[u8]) -> Option<&'static str> {
+    const EXTENSIONS: [&str; 12] = [
+        "emf", "wmf", "pict", "jpeg", "jpg", "png", "dib", "gif", "tiff", "eps", "bmp", "wpg",
+    ];
+
+    if !name.starts_with(folder) {
+        return None;
+    }
+
+    let extension = name.rsplit(|&byte| byte == b'.').next()?;
+
+    EXTENSIONS
+        .into_iter()
+        .find(|known| known.as_bytes() == extension)
 }
 
 pub const FTAB_LEN: usize = 485;
@@ -1330,7 +1376,78 @@ pub const FTAB_ARGC: [u8; FTAB_LEN] = [
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Cursor, Write};
+
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
     use super::*;
+
+    #[test]
+    fn test_normalize_zip_path() {
+        assert_eq!(normalize_zip_path(b"xl/workbook.xml"), b"xl/workbook.xml");
+        assert_eq!(normalize_zip_path(b"XL\\WorkBook.XML"), b"xl/workbook.xml");
+        assert_eq!(normalize_zip_path(b"\xff\xfe\xfd.png"), b"\xff\xfe\xfd.png");
+    }
+
+    #[test]
+    fn test_zip_path_cache_lookup() {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("XL/Workbook.xml", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"workbook").unwrap();
+        writer
+            .start_file("xl/styles.xml", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"styles").unwrap();
+        let data = writer.finish().unwrap().into_inner();
+
+        let mut zip = ZipArchive::new(Cursor::new(data)).unwrap();
+        let cache = ZipPathCache::new(&zip);
+
+        for (path, expected) in [
+            ("xl/workbook.xml", "workbook"),
+            ("XL/WORKBOOK.XML", "workbook"),
+            ("xl\\workbook.xml", "workbook"),
+            ("xl/styles.xml", "styles"),
+        ] {
+            let mut entry = cache.by_path(&mut zip, path).unwrap().unwrap();
+            let mut content = String::new();
+            entry.read_to_string(&mut content).unwrap();
+            assert_eq!(content, expected, "{path}");
+        }
+
+        assert!(cache.by_path(&mut zip, "xl/missing.xml").is_none());
+        assert!(cache.by_path(&mut zip, "workbook.xml").is_none());
+    }
+
+    #[cfg(feature = "picture")]
+    #[test]
+    fn test_picture_extension() {
+        assert_eq!(
+            picture_extension(b"xl/media/image1.png", b"xl/media"),
+            Some("png")
+        );
+        assert_eq!(
+            picture_extension(b"xl/media/image1.jpeg", b"xl/media"),
+            Some("jpeg")
+        );
+        assert_eq!(
+            picture_extension(b"Pictures/1.gif", b"Pictures"),
+            Some("gif")
+        );
+        assert_eq!(picture_extension(b"xl/media/image1.txt", b"xl/media"), None);
+        assert_eq!(picture_extension(b"xl/media/image1", b"xl/media"), None);
+        assert_eq!(
+            picture_extension(b"Thumbnails/thumbnail.png", b"Pictures"),
+            None
+        );
+        assert_eq!(
+            picture_extension(b"xl/media/\xff\xfe.png", b"xl/media"),
+            Some("png")
+        );
+    }
 
     #[test]
     fn test_push_column() {

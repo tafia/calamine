@@ -24,9 +24,10 @@ use zip::result::ZipError;
 use crate::attrs::{decode_attr, RawAttributes};
 use crate::datatype::DataRef;
 use crate::formats::{builtin_format_by_code, detect_custom_number_format, CellFormat};
+#[cfg(feature = "picture")]
+use crate::utils::picture_extension;
 use crate::utils::{
-    build_zip_path_cache, cached_zip_path, push_column, quote_sheet_name, read_f64, read_i32,
-    read_u16, read_u32, read_usize,
+    push_column, quote_sheet_name, read_f64, read_i32, read_u16, read_u32, read_usize, ZipPathCache,
 };
 use crate::vba::VbaProject;
 use crate::xlsx::{read_app_properties, read_core_properties, read_custom_properties};
@@ -221,7 +222,7 @@ pub struct Xlsb<RS> {
     #[cfg(feature = "picture")]
     pictures: Option<Vec<(String, Vec<u8>)>>,
     options: XlsbOptions,
-    zip_path_cache: HashMap<String, String>,
+    zip_path_cache: ZipPathCache,
 }
 
 impl<RS: Read + Seek> Xlsb<RS> {
@@ -712,22 +713,12 @@ impl<RS: Read + Seek> Xlsb<RS> {
         let mut pics = Vec::new();
         for i in 0..self.zip.len() {
             let mut zfile = self.zip.by_index(i)?;
-            let zname = zfile.name()?;
-            if zname.starts_with("xl/media") {
-                if let Some(ext) = zname.split('.').next_back() {
-                    if [
-                        "emf", "wmf", "pict", "jpeg", "jpg", "png", "dib", "gif", "tiff", "eps",
-                        "bmp", "wpg",
-                    ]
-                    .contains(&ext)
-                    {
-                        let ext = ext.to_string();
-                        let mut buf: Vec<u8> = Vec::new();
-                        zfile.read_to_end(&mut buf)?;
-                        pics.push((ext, buf));
-                    }
-                }
-            }
+            let Some(ext) = picture_extension(zfile.name_raw(), b"xl/media") else {
+                continue;
+            };
+            let mut buf: Vec<u8> = Vec::new();
+            zfile.read_to_end(&mut buf)?;
+            pics.push((ext.to_string(), buf));
         }
         if !pics.is_empty() {
             self.pictures = Some(pics);
@@ -743,7 +734,7 @@ impl<RS: Read + Seek> Reader<RS> for Xlsb<RS> {
         check_for_password_protected(&mut reader)?;
 
         let zip = ZipArchive::new(reader)?;
-        let zip_path_cache = build_zip_path_cache(&zip)?;
+        let zip_path_cache = ZipPathCache::new(&zip);
         let mut xlsb = Xlsb {
             zip,
             sheets: Vec::new(),
@@ -916,17 +907,15 @@ where
     fn from_zip(
         zip: &'a mut ZipArchive<RS>,
         path: &str,
-        cache: &HashMap<String, String>,
+        cache: &ZipPathCache,
     ) -> Result<RecordIter<'a, RS>, XlsbError> {
-        let zip_path = cached_zip_path(cache, path);
-
-        match zip.by_name(zip_path) {
-            Ok(f) => Ok(RecordIter {
+        match cache.by_path(zip, path) {
+            Some(Ok(f)) => Ok(RecordIter {
                 r: BufReader::new(f),
                 b: [0],
             }),
-            Err(ZipError::FileNotFound) => Err(XlsbError::FileNotFound(path.into())),
-            Err(e) => Err(XlsbError::Zip(e)),
+            Some(Err(e)) => Err(XlsbError::Zip(e)),
+            None => Err(XlsbError::FileNotFound(path.into())),
         }
     }
 
