@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! $ cargo run -q --example deserialize_fallible
-//! ``
+//! ```
 //!
 //! Compared with `deserialize_struct`, which expects every cell to contain a
 //! value of the correct type, this example shows how to handle cells that may

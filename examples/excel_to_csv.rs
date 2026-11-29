@@ -4,11 +4,11 @@
 
 //! An example for using the `calamine` crate to convert an Excel file to CSV.
 //!
-//! //! Run the example like this:
+//! Run the example like this:
 //!
 //! ```text
 //! $ cargo run -q --example excel_to_csv -- tests/readings.xlsx Sheet1
-//! ``
+//! ```
 //!
 //! This will create a new csv file 'readings.csv' in the tests folder.
 //!

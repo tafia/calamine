@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! $ cargo run -q --example deserialize_no_headers
-//! ``
+//! ```
 //!
 //! Compared with earlier examples, which assume the first row contains column
 //! names, this example shows [`RangeDeserializerBuilder::has_headers`] set to

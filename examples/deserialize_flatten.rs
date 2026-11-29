@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! $ cargo run -q --example deserialize_flatten
-//! ``
+//! ```
 //!
 //! Compared with `deserialize_struct`, which requires every column to be
 //! declared as a struct field, this example shows how to use Serde's

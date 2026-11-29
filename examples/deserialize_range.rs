@@ -5,11 +5,11 @@
 //! This example demonstrates the simplest way to deserialize a spreadsheet row.
 //! An anonymous tuple is read one row at a time using [`Range::deserialize`].
 //!
-//! //! Run the example like this:
+//! Run the example like this:
 //!
 //! ```text
 //! $ cargo run -q --example deserialize_range
-//! ``
+//! ```
 //!
 //! This is the starting point for the deserialization examples. The first row
 //! of the range is consumed as a header and the iterator yields the remaining
