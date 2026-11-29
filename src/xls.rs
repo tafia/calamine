@@ -2693,7 +2693,7 @@ mod tests {
 
     #[test]
     fn test_is_shared_formula_cell() {
-        // Test that a formula with a lone PtgExp is recognised as a shared
+        // Test that a formula with a lone PtgExp is recognized as a shared
         // formula cell.
         let ptg_exp = [0x01, 0x09, 0x00, 0x0C, 0x00];
         assert!(is_shared_formula_cell(&cell_formula(&ptg_exp)));

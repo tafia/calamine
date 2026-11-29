@@ -182,7 +182,7 @@ pub enum CellErrorType {
     /// Python error (`#PYTHON!`).
     Python,
 
-    /// An error value that calamine doesn't recognise, as it appears in the
+    /// An error value that calamine doesn't recognize, as it appears in the
     /// file.
     Other(String),
 }
