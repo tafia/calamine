@@ -2787,6 +2787,41 @@ fn test_xlsx_empty_tables() {
 }
 
 #[test]
+fn test_xlsx_table_header_and_totals_rows() {
+    // Test that the header and totals rows of a table are left out of its
+    // data, and that a table with no data rows, or with counts larger than
+    // the table, has empty data instead of panicking.
+    let mut excel: Xlsx<_> = wb("table_header_totals_rows.xlsx");
+    excel.load_tables().unwrap();
+
+    // A1:A5 with one header row and two totals rows has data in A2:A3.
+    let table = excel.table_by_name("Table1").unwrap();
+    assert_eq!(table.data().start(), Some((1, 0)));
+    range_eq!(table.data(), [[Float(1.0)], [Float(2.0)]]);
+
+    // A1:A5 with no header row and one totals row has data in A1:A4.
+    let table = excel.table_by_name("Table7").unwrap();
+    assert_eq!(table.data().start(), Some((0, 0)));
+    range_eq!(
+        table.data(),
+        [
+            [String("Column1".to_string())],
+            [Float(1.0)],
+            [Float(2.0)],
+            [Float(3.0)]
+        ]
+    );
+
+    for name in ["Table2", "Table3", "Table4", "Table5", "Table6"] {
+        let table = excel.table_by_name(name).unwrap();
+        assert!(table.data().is_empty(), "{name}");
+
+        let table = excel.table_by_name_ref(name).unwrap();
+        assert!(table.data().is_empty(), "{name}");
+    }
+}
+
+#[test]
 fn test_xlsx_shared_formula_dragged() {
     // Test that dragged (shared) formulas are expanded for each cell.
     // See issue #391.

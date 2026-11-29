@@ -283,7 +283,7 @@ impl FromStr for CellErrorType {
     }
 }
 
-type Tables = Option<Vec<(String, String, Vec<String>, Dimensions)>>;
+type Tables = Option<Vec<(String, String, Vec<String>, Option<Dimensions>)>>;
 
 /// A struct representing xml zipped excel file
 /// Xlsx, Xlsm, Xlam
@@ -929,13 +929,20 @@ impl<RS: Read + Seek> Xlsx<RS> {
                         _ => (),
                     }
                 }
-                let mut dims = get_dimension(&table_meta.ref_cells)?;
-                if table_meta.header_row_count != 0 {
-                    dims.start.0 += table_meta.header_row_count;
-                }
-                if table_meta.totals_row_count != 0 {
-                    dims.end.0 -= table_meta.header_row_count;
-                }
+                // The data rows are the rows of the table range that aren't
+                // header or totals rows. A table can have zero data rows.
+                let table_dims = get_dimension(&table_meta.ref_cells)?;
+                let first_row = table_dims.start.0.checked_add(table_meta.header_row_count);
+                let last_row = table_dims.end.0.checked_sub(table_meta.totals_row_count);
+                let dims = match (first_row, last_row) {
+                    (Some(first_row), Some(last_row)) if first_row <= last_row => {
+                        Some(Dimensions {
+                            start: (first_row, table_dims.start.1),
+                            end: (last_row, table_dims.end.1),
+                        })
+                    }
+                    _ => None,
+                };
 
                 new_tables.push((
                     table_meta.display_name,
@@ -1521,10 +1528,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
         let name = match_table_meta.0.to_owned();
         let sheet_name = match_table_meta.1.clone();
         let columns = match_table_meta.2.clone();
-        let dimensions = Dimensions {
-            start: match_table_meta.3.start,
-            end: match_table_meta.3.end,
-        };
+        let dimensions = match_table_meta.3;
 
         Ok(TableMetadata {
             name,
@@ -1930,9 +1934,10 @@ impl<RS: Read + Seek> Xlsx<RS> {
             columns,
             dimensions,
         } = self.get_table_meta(table_name)?;
-        let Dimensions { start, end } = dimensions;
-        let range = self.worksheet_range(&sheet_name)?;
-        let tbl_rng = range.range(start, end);
+        let tbl_rng = match dimensions {
+            Some(Dimensions { start, end }) => self.worksheet_range(&sheet_name)?.range(start, end),
+            None => Range::empty(),
+        };
 
         Ok(Table {
             name,
@@ -2004,9 +2009,12 @@ impl<RS: Read + Seek> Xlsx<RS> {
             columns,
             dimensions,
         } = self.get_table_meta(table_name)?;
-        let Dimensions { start, end } = dimensions;
-        let range = self.worksheet_range_ref(&sheet_name)?;
-        let tbl_rng = range.range(start, end);
+        let tbl_rng = match dimensions {
+            Some(Dimensions { start, end }) => {
+                self.worksheet_range_ref(&sheet_name)?.range(start, end)
+            }
+            None => Range::empty(),
+        };
 
         Ok(Table {
             name,
@@ -2734,7 +2742,7 @@ struct TableMetadata {
     name: String,
     sheet_name: String,
     columns: Vec<String>,
-    dimensions: Dimensions,
+    dimensions: Option<Dimensions>,
 }
 
 struct InnerTableMetadata {
