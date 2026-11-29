@@ -25,7 +25,7 @@ use crate::utils::unescape_entity_to_buffer;
 use crate::vba::VbaProject;
 use crate::{
     Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType, SheetVisible,
-    WorkbookProperties,
+    WorkbookProperties, MAX_CELLS,
 };
 use std::marker::PhantomData;
 
@@ -36,9 +36,6 @@ const MAX_ROWS: u32 = 1_048_576;
 
 /// Maximum number of columns allowed in an ODS file (matches XLSX limit).
 const MAX_COLUMNS: u32 = 16_384;
-
-/// Maximum number of cells to prevent memory exhaustion from malicious files.
-const MAX_CELLS: usize = 100_000_000;
 
 /// Maximum size of the `meta.xml` document properties part.
 const MAX_META_XML_SIZE: u64 = 1024 * 1024;
