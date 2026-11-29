@@ -5819,3 +5819,38 @@ fn test_xlsx_non_utf8_zip_entry_name() {
     );
     assert_eq!(range.get_value((2, 1)), Some(&Float(72.0)));
 }
+
+#[test]
+fn test_all_zip_local_header_mismatch() {
+    // Test that a zip entry whose local header name doesn't match its central
+    // directory name returns a zip error when it is read, either when the file
+    // is opened or when the sheet is read. See issue #748.
+    let path = test_path("zip_local_header_mismatch.xlsx");
+    let result =
+        open_workbook::<Xlsx<_>, _>(path).and_then(|mut excel| excel.worksheet_range("Sheet1"));
+    assert!(matches!(result, Err(calamine::XlsxError::Zip(_))));
+
+    let path = test_path("zip_local_header_mismatch.xlsb");
+    let result =
+        open_workbook::<Xlsb<_>, _>(path).and_then(|mut excel| excel.worksheet_range("Sheet1"));
+    assert!(matches!(result, Err(calamine::XlsbError::Zip(_))));
+
+    let path = test_path("zip_local_header_mismatch.ods");
+    let result =
+        open_workbook::<Ods<_>, _>(path).and_then(|mut excel| excel.worksheet_range("Sheet1"));
+    assert!(matches!(result, Err(calamine::OdsError::Zip(_))));
+}
+
+#[test]
+fn test_all_zip_local_header_mismatch_vba() {
+    // Test that a VBA project whose zip local header name doesn't match its
+    // central directory name returns a zip error instead of being read as a
+    // missing VBA project.
+    let path = test_path("zip_local_header_mismatch_vba.xlsm");
+    let result = open_workbook::<Xlsx<_>, _>(path).and_then(|mut excel| excel.vba_project());
+    assert!(matches!(result, Err(calamine::XlsxError::Zip(_))));
+
+    let path = test_path("zip_local_header_mismatch_vba.xlsb");
+    let result = open_workbook::<Xlsb<_>, _>(path).and_then(|mut excel| excel.vba_project());
+    assert!(matches!(result, Err(calamine::XlsbError::Zip(_))));
+}

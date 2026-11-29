@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek};
 
 use quick_xml::{escape::resolve_xml_entity, events::BytesRef};
-use zip::read::{ZipArchive, ZipFile};
+use zip::read::{ZipArchive, ZipFile, ZipReadOptions};
 use zip::result::ZipResult;
 
 const UNICODE_ESCAPE_LENGTH: usize = 7; // Length of _xHHHH_.
@@ -327,6 +327,33 @@ fn parse_xml_escape(original: &str, index: usize) -> Option<u16> {
     u16::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
 }
 
+/// Open the zip entry at an index, and check that its local header matches its
+/// entry in the central directory.
+///
+/// The entries are found through the central directory. Without the check, a
+/// file whose local headers disagree with the central directory could be read
+/// differently by this crate and by a tool that reads the local headers.
+pub(crate) fn zip_entry_by_index<RS: Read + Seek>(
+    zip: &mut ZipArchive<RS>,
+    index: usize,
+) -> ZipResult<ZipFile<'_, RS>> {
+    zip.by_index_with_options(index, checked_read_options())
+}
+
+/// Open the zip entry with an exact name, and check that its local header
+/// matches its entry in the central directory.
+pub(crate) fn zip_entry_by_name<'a, RS: Read + Seek>(
+    zip: &'a mut ZipArchive<RS>,
+    name: &str,
+) -> ZipResult<ZipFile<'a, RS>> {
+    zip.by_name_with_options(name, checked_read_options())
+}
+
+/// Read options that check the local header of a zip entry.
+fn checked_read_options() -> ZipReadOptions<'static> {
+    ZipReadOptions::new().enforce_header_consistency(true)
+}
+
 /// Lookup table from a workbook part path to the index of its zip entry.
 ///
 /// Part paths are matched case-insensitively and with either path separator.
@@ -357,7 +384,7 @@ impl ZipPathCache {
     ) -> Option<ZipResult<ZipFile<'a, RS>>> {
         let index = *self.0.get(&normalize_zip_path(path.as_bytes()))?;
 
-        Some(zip.by_index(index))
+        Some(zip_entry_by_index(zip, index))
     }
 }
 

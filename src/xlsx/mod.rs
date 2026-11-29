@@ -20,6 +20,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
 use zip::read::{ZipArchive, ZipFile};
+use zip::result::ZipError;
 
 use crate::attrs::{decode_attr, local_name_matches, RawAttributes};
 use crate::datatype::DataRef;
@@ -28,8 +29,8 @@ use crate::formats::{
 };
 use crate::style::{Borders, Color, Fill, Font, NumberFormat, Style, StyleRange};
 #[cfg(feature = "picture")]
-use crate::utils::{normalize_zip_path, picture_extension};
-use crate::utils::{unescape_entity_to_buffer, unescape_xml, ZipPathCache};
+use crate::utils::{normalize_zip_path, picture_extension, zip_entry_by_index};
+use crate::utils::{unescape_entity_to_buffer, unescape_xml, zip_entry_by_name, ZipPathCache};
 use crate::vba::VbaProject;
 #[cfg(feature = "picture")]
 use crate::Picture;
@@ -954,7 +955,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
         let mut media: MediaMap = HashMap::new();
         let media_path = format!("{}media", self.xl_path);
         for i in 0..self.zip.len() {
-            let mut zfile = self.zip.by_index(i)?;
+            let mut zfile = zip_entry_by_index(&mut self.zip, i)?;
             let Some(ext) = picture_extension(zfile.name_raw(), media_path.as_bytes()) else {
                 continue;
             };
@@ -2857,8 +2858,10 @@ impl<RS: Read + Seek> Reader<RS> for Xlsx<RS> {
 
     fn vba_project(&mut self) -> Result<Option<VbaProject>, XlsxError> {
         let path = format!("{}vbaProject.bin", self.xl_path);
-        let Some(mut f) = self.zip.by_name(path.as_ref()).ok() else {
-            return Ok(None);
+        let mut f = match zip_entry_by_name(&mut self.zip, path.as_ref()) {
+            Ok(f) => f,
+            Err(ZipError::FileNotFound) => return Ok(None),
+            Err(e) => return Err(e.into()),
         };
 
         let mut buf = Vec::new();
@@ -3041,7 +3044,7 @@ fn col_from_cell_ref(cell_ref: &str) -> u32 {
     col.saturating_sub(1)
 }
 
-// The pictures in the `xl/media` folder keyed by their normalized zip entry
+// The pictures in the `xl/media` folder are keyed by their normalized zip entry
 // name, with the file extension and the image data.
 #[cfg(feature = "picture")]
 type MediaMap = HashMap<Vec<u8>, (String, Vec<u8>)>;
