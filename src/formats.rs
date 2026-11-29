@@ -22,10 +22,11 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
     for s in format.chars() {
         match (s, escaped, is_quote, ap, brackets) {
             (_, true, ..) => escaped = false, // if escaped, ignore
-            // `\` escapes, `_` skips width, `*` fills; the next char is always a literal, not a format token.
-            ('_' | '\\' | '*', ..) => escaped = true,
+            // Inside quotes every char is literal text, including `\`, `_` and `*`.
             ('"', _, true, _, _) => is_quote = false,
             (_, _, true, _, _) => (),
+            // `\` escapes, `_` skips width and `*` fills, so the next char is always a literal, not a format token.
+            ('_' | '\\' | '*', ..) => escaped = true,
             ('"', _, _, _, _) => is_quote = true,
             (';', ..) => return CellFormat::Other, // first format only
             ('[', ..) => brackets += 1,
@@ -278,6 +279,24 @@ fn test_is_date_format() {
     // A real date token after the single fill char is still detected.
     assert_eq!(
         detect_custom_number_format("*-yyyy-mm-dd"),
+        CellFormat::DateTime
+    );
+    // Inside quotes `_`, `\` and `*` are literal text, so they don't consume
+    // the closing quote.
+    assert_eq!(
+        detect_custom_number_format("\"SKU_\"000\" pcs\""),
+        CellFormat::Other
+    );
+    assert_eq!(
+        detect_custom_number_format("0.0\"*\"\" ms\""),
+        CellFormat::Other
+    );
+    assert_eq!(
+        detect_custom_number_format("\"*\"yyyy\\-mm\\-dd"),
+        CellFormat::DateTime
+    );
+    assert_eq!(
+        detect_custom_number_format("\"C:\\\"yyyy\\-mm\\-dd"),
         CellFormat::DateTime
     );
 }

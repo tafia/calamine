@@ -1306,6 +1306,33 @@ fn test_xlsx_date_custom_format_with_quoted_text() {
 }
 
 #[test]
+fn test_xlsx_date_custom_format_with_quoted_escape_chars() {
+    // Test that `_`, `\` and `*` inside quoted text in a custom number format
+    // are read as literals and don't consume the closing quote, which would
+    // invert the quoting of the rest of the format. See pull request #828.
+    let mut xlsx: Xlsx<_> = wb("date_quoted_escape_chars.xlsx");
+    let range = xlsx.worksheet_range_at(0).unwrap().unwrap();
+
+    let date = DateTime(ExcelDateTime::new(
+        40801.0,
+        ExcelDateTimeType::DateTime,
+        false,
+    ));
+
+    // A1: `"SKU_"000" pcs"`
+    assert_eq!(range.get_value((0, 0)), Some(&Float(42.0)));
+
+    // A2: `0.0"*"" ms"`
+    assert_eq!(range.get_value((1, 0)), Some(&Float(1.5)));
+
+    // A3: `"*"yyyy\-mm\-dd`
+    assert_eq!(range.get_value((2, 0)), Some(&date));
+
+    // A4: `"C:\"yyyy\-mm\-dd`
+    assert_eq!(range.get_value((3, 0)), Some(&date));
+}
+
+#[test]
 fn test_xlsx_date_1904_extlst() {
     // Test that a 1904-system workbook whose extLst also contains an
     // <x15:workbookPr> extension element (which shares the "workbookPr" local
