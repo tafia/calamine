@@ -835,6 +835,26 @@ fn test_xlsb_float_values() {
 }
 
 #[test]
+fn test_xlsb_short_cell_records() {
+    // Test that cells stored as short records, which have no column and follow
+    // the previous cell in the row, are read from an xlsb file.
+    let mut excel: Xlsb<_> = wb("short_cell_records.xlsb");
+    let range = excel.worksheet_range("Sheet1").unwrap();
+    range_eq!(
+        range,
+        [
+            [
+                String("Name".to_string()),
+                String("Value".to_string()),
+                String("Flag".to_string())
+            ],
+            [String("a".to_string()), Float(1.5), Bool(true)],
+            [String("b".to_string()), Int(2), Bool(false)],
+        ]
+    );
+}
+
+#[test]
 fn test_xls_formula() {
     // Test that worksheet formulas are read from every sheet of an xls file,
     // along with the VBA project references and module names.
