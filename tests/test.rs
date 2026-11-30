@@ -1386,39 +1386,6 @@ fn test_xlsx_date_custom_format_with_quoted_escape_chars() {
 }
 
 #[test]
-fn test_xlsx_date_custom_format_with_weekday() {
-    // Test that `aaa` and `aaaa` (short and long day of the week) are read as
-    // date tokens. Excel displays A1 to A4 as the weekday of 2024-01-15. `a`
-    // on its own is literal text, which Excel saves escaped as in A5 and A6.
-    let mut xlsx: Xlsx<_> = wb("date_weekday_formats.xlsx");
-    let range = xlsx.worksheet_range_at(0).unwrap().unwrap();
-
-    let date = DateTime(ExcelDateTime::new(
-        45306.25,
-        ExcelDateTimeType::DateTime,
-        false,
-    ));
-
-    // A1: `aaa`
-    assert_eq!(range.get_value((0, 0)), Some(&date));
-
-    // A2: `aaaa`
-    assert_eq!(range.get_value((1, 0)), Some(&date));
-
-    // A3: `\(aaa\)`
-    assert_eq!(range.get_value((2, 0)), Some(&date));
-
-    // A4: `aaaa\ h:mm`
-    assert_eq!(range.get_value((3, 0)), Some(&date));
-
-    // A5: `\a\a`
-    assert_eq!(range.get_value((4, 0)), Some(&Float(45306.25)));
-
-    // A6: `0\ \a`
-    assert_eq!(range.get_value((5, 0)), Some(&Float(45306.25)));
-}
-
-#[test]
 fn test_xlsx_date_1904_extlst() {
     // Test that a 1904-system workbook whose extLst also contains an
     // <x15:workbookPr> extension element (which shares the "workbookPr" local
