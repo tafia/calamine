@@ -26,8 +26,8 @@ use crate::utils::{picture_extension, zip_entry_by_index};
 use crate::utils::{unescape_entity_to_buffer, zip_entry_by_name};
 use crate::vba::VbaProject;
 use crate::{
-    Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType, SheetVisible,
-    WorkbookProperties, MAX_CELLS,
+    CellErrorType, Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType,
+    SheetVisible, WorkbookProperties, MAX_CELLS,
 };
 use std::marker::PhantomData;
 
@@ -742,8 +742,16 @@ where
                 val = Data::Bool(b);
                 is_value_set = true;
             }
-            "office:value-type" if !is_value_set => is_string = value == "string",
-            "calcext:value-type" => is_error = value == "error",
+            "office:value-type" => {
+                if !is_value_set {
+                    is_string = value == "string";
+                }
+                // Excel writes error cells with an "error" value type.
+                is_error |= value == "error";
+            }
+            // LibreOffice writes error cells with a "string" value type and an
+            // "error" extension value type.
+            "calcext:value-type" => is_error |= value == "error",
             "table:formula" => {
                 formula = decode_attr(value)?;
             }
@@ -770,7 +778,7 @@ where
                     if e.name() == QName("table:table-cell")
                         || e.name() == QName("table:covered-table-cell") =>
                 {
-                    return Ok((Data::String(s), formula, true));
+                    return Ok((string_or_error(s, is_error), formula, true));
                 }
                 Ok(Event::Start(e)) if e.name() == QName("office:annotation") => loop {
                     match reader.read_event_into(buf) {
@@ -806,7 +814,23 @@ where
             }
         }
     } else {
+        let val = match val {
+            Data::String(s) => string_or_error(s, is_error),
+            val => val,
+        };
         Ok((val, formula, false))
+    }
+}
+
+/// Returns the text of a cell as a string, or as an error value for an error
+/// cell. ODS stores errors as the text that the application displays, which
+/// can be in the language of the user, so text that isn't a known error value
+/// is returned as `CellErrorType::Other`.
+fn string_or_error(s: String, is_error: bool) -> Data {
+    if is_error {
+        Data::Error(s.parse().unwrap_or(CellErrorType::Other(s)))
+    } else {
+        Data::String(s)
     }
 }
 
