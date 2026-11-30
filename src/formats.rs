@@ -19,7 +19,18 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
     let mut prev = ' ';
     let mut hms = false;
     let mut ap = false;
+    // Number of consecutive unescaped `a` chars, as `aaa` and `aaaa` are the
+    // day of the week.
+    let mut a_run = 0u8;
     for s in format.chars() {
+        if !escaped && !is_quote && brackets == 0 && s.eq_ignore_ascii_case(&'a') {
+            a_run += 1;
+            if a_run == 3 {
+                return CellFormat::DateTime;
+            }
+        } else {
+            a_run = 0;
+        }
         match (s, escaped, is_quote, ap, brackets) {
             (_, true, ..) => escaped = false, // if escaped, ignore
             // Inside quotes every char is literal text, including `\`, `_` and `*`.
@@ -299,4 +310,20 @@ fn test_is_date_format() {
         detect_custom_number_format("\"C:\\\"yyyy\\-mm\\-dd"),
         CellFormat::DateTime
     );
+    // `aaa` and `aaaa` are the day of the week. A single `a` that doesn't
+    // start `AM/PM` or `A/P` is literal text.
+    assert_eq!(detect_custom_number_format("aaa"), CellFormat::DateTime);
+    assert_eq!(detect_custom_number_format("AAAA"), CellFormat::DateTime);
+    assert_eq!(
+        detect_custom_number_format("\\(aaa\\)"),
+        CellFormat::DateTime
+    );
+    assert_eq!(
+        detect_custom_number_format("aaaa\\ h:mm"),
+        CellFormat::DateTime
+    );
+    assert_eq!(detect_custom_number_format("\\a\\a"), CellFormat::Other);
+    assert_eq!(detect_custom_number_format("0\\ \\a"), CellFormat::Other);
+    assert_eq!(detect_custom_number_format("\"aaa\"0"), CellFormat::Other);
+    assert_eq!(detect_custom_number_format("[$-411]0"), CellFormat::Other);
 }
