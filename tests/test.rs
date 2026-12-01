@@ -749,6 +749,32 @@ fn test_xlsb_formula_sheet_names() {
 }
 
 #[test]
+fn test_xlsb_formula_external_sheets() {
+    // Test that references to sheets of other workbooks are read from xlsb
+    // formulas, written as in xlsx with the number of the other workbook. The
+    // second file is the first with an add-in link added before the other
+    // workbooks, which must not change their numbers.
+    for file in [
+        "formula_external_sheets.xlsb",
+        "formula_external_sheets_addin.xlsb",
+    ] {
+        let mut excel: Xlsb<_> = wb(file);
+        let formulas = excel.worksheet_formula("Sheet1").unwrap();
+        range_eq!(
+            formulas,
+            [
+                ["[1]Data!$A$1"],
+                ["SUM([1]Second!$A$1:$A$2)"],
+                ["[2]Data!$A$1"],
+                ["Sheet2!$A$1"],
+                ["'[1]My Sheet'!$A$1"],
+            ],
+            format!(" in {file}")
+        );
+    }
+}
+
+#[test]
 fn test_xlsb_formula_shared_formulas() {
     // Test that formulas filled down a column are read from an xlsb file with
     // their references adjusted for each cell, and match the xlsx file saved
