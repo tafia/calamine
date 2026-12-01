@@ -23,7 +23,9 @@ use zip::result::ZipError;
 
 use crate::attrs::{decode_attr, RawAttributes};
 use crate::datatype::DataRef;
-use crate::formats::{builtin_format_by_code, detect_custom_number_format, CellFormat};
+use crate::formats::{
+    builtin_format_by_code, builtin_format_code_by_id, detect_custom_number_format, CellFormat,
+};
 use crate::utils::{
     check_token_len, push_cell_ref, quote_external_sheet_name, quote_sheet_name, read_f64,
     read_i32, read_u16, read_u32, read_usize, zip_entry_by_name, TokenLenError, ZipPathCache,
@@ -34,8 +36,8 @@ use crate::utils::{picture_extension, zip_entry_by_index};
 use crate::vba::VbaProject;
 use crate::xlsx::{read_app_properties, read_core_properties, read_custom_properties};
 use crate::{
-    Cell, Data, Dimensions, HeaderRow, Metadata, Range, Reader, ReaderRef, Sheet, SheetType,
-    SheetVisible, WorkbookProperties,
+    Cell, Data, Dimensions, HeaderRow, Metadata, NumberFormat, Range, Reader, ReaderRef, Sheet,
+    SheetType, SheetVisible, Style, StyleRange, WorkbookProperties,
 };
 
 /// An enum for XLSB specific errors.
@@ -248,6 +250,8 @@ pub struct Xlsb<RS> {
     strings: Vec<String>,
     /// Cell (number) formats
     formats: Vec<CellFormat>,
+    /// Cell styles, parallel to `formats`, indexed by the cell `iStyleRef`
+    styles: Vec<Style>,
     is_1904: bool,
     metadata: Metadata,
     /// Workbook document properties, parsed lazily on first access.
@@ -302,6 +306,7 @@ impl<RS: Read + Seek> Xlsb<RS> {
             };
         let mut buf = Vec::with_capacity(1024);
         let mut number_formats = HashMap::new();
+        let mut format_codes = HashMap::new();
 
         loop {
             match iter.read_type()? {
@@ -316,6 +321,7 @@ impl<RS: Read + Seek> Xlsb<RS> {
                         let fmt_str = wide_str(&buf[2..], &mut 0)?;
                         number_formats
                             .insert(fmt_code, detect_custom_number_format(fmt_str.as_ref()));
+                        format_codes.insert(fmt_code, fmt_str.into_owned());
                     }
                 }
                 0x0269 => {
@@ -325,6 +331,16 @@ impl<RS: Read + Seek> Xlsb<RS> {
                     for _ in 0..len {
                         let _ = iter.next_skip_blocks(0x002F, &[], &mut buf)?; // BrtXF
                         let fmt_code = read_u16(&buf[2..4]);
+                        let format_code = format_codes
+                            .get(&fmt_code)
+                            .cloned()
+                            .or_else(|| {
+                                builtin_format_code_by_id(u32::from(fmt_code)).map(str::to_string)
+                            })
+                            .unwrap_or_else(|| "General".to_string());
+                        self.styles.push(Style::new().set_number_format(
+                            NumberFormat::new(format_code).set_format_id(u32::from(fmt_code)),
+                        ));
                         match builtin_format_by_code(fmt_code) {
                             CellFormat::DateTime => self.formats.push(CellFormat::DateTime),
                             CellFormat::TimeDelta => self.formats.push(CellFormat::TimeDelta),
@@ -633,6 +649,37 @@ impl<RS: Read + Seek> Xlsb<RS> {
         )
     }
 
+    /// Get the cell styles of a worksheet.
+    ///
+    /// Returns a [`StyleRange`] with the number format of each cell that has
+    /// a non-default format, in the same form as
+    /// [`Xlsx::worksheet_style()`](crate::Xlsx::worksheet_style). Only the
+    /// number formats are read from xlsb files: the fonts, fills, borders,
+    /// alignment and protection of the styles are `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use calamine::{open_workbook, Reader, Xlsb};
+    ///
+    /// # let path = format!("{}/tests/number_formats.xlsb", env!("CARGO_MANIFEST_DIR"));
+    /// let mut workbook: Xlsb<_> = open_workbook(path).unwrap();
+    /// let styles = workbook.worksheet_style("Sheet1").unwrap();
+    ///
+    /// if let Some(number_format) = styles.get((1, 1)).and_then(|s| s.number_format.as_ref()) {
+    ///     println!("B2 format: {}", number_format.format_code);
+    /// }
+    /// ```
+    pub fn worksheet_style(&mut self, name: &str) -> Result<StyleRange, XlsbError> {
+        let mut cell_reader = self.worksheet_cells_reader(name)?;
+        let mut cells = Vec::new();
+        while let Some(cell) = cell_reader.next_style_id()? {
+            cells.push(cell);
+        }
+        drop(cell_reader);
+        Ok(StyleRange::from_style_ids(cells, self.styles.clone()))
+    }
+
     /// Get the workbook document properties.
     ///
     /// Read the document properties, such as the creator, title, application
@@ -846,6 +893,7 @@ impl<RS: Read + Seek> Reader<RS> for Xlsb<RS> {
             strings: Vec::new(),
             extern_sheets: Vec::new(),
             formats: Vec::new(),
+            styles: Vec::new(),
             is_1904: false,
             metadata: Metadata::default(),
             workbook_properties: None,
@@ -908,6 +956,10 @@ impl<RS: Read + Seek> Reader<RS> for Xlsb<RS> {
         // loop, since it resolves the shared formula cells.
         let cells = cells_reader.formulas()?;
         Ok(Range::from_sparse(cells)?)
+    }
+
+    fn worksheet_style(&mut self, name: &str) -> Result<StyleRange, XlsbError> {
+        Xlsb::worksheet_style(self, name)
     }
 
     /// MS-XLSB 2.1.7.62
