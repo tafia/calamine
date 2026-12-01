@@ -29,6 +29,8 @@ where
     metadata_names: &'a [(String, String)],
     typ: u16,
     row: u32,
+    /// The column of the last cell record in the current row, if any.
+    col: Option<u32>,
     is_1904: bool,
     dimensions: Dimensions,
     buf: Vec<u8>,
@@ -83,6 +85,7 @@ where
             dimensions,
             typ: 0,
             row: 0,
+            col: None,
             buf,
         })
     }
@@ -95,7 +98,24 @@ where
         // loop until end of sheet
         let value = loop {
             self.typ = self.iter.read_type()?;
-            let len = self.iter.fill_buffer(&mut self.buf)?;
+            let mut len = self.iter.fill_buffer(&mut self.buf)?;
+            if (0x000C..=0x0012).contains(&self.typ) {
+                // BrtShortBlank to BrtShortIsst have no column: the cell is
+                // the one after the previous cell in the row. Insert the
+                // column so the record has the layout of the matching
+                // BrtCellBlank to BrtCellIsst record.
+                let col = self.col.map_or(0, |c| c.saturating_add(1));
+                if self.buf.len() < len + 4 {
+                    self.buf.resize(len + 4, 0);
+                }
+                self.buf.copy_within(0..len, 4);
+                self.buf[..4].copy_from_slice(&col.to_le_bytes());
+                len += 4;
+                self.typ -= 0x000B;
+            }
+            if (0x0001..=0x000B).contains(&self.typ) && len >= 4 {
+                self.col = Some(read_u32(&self.buf));
+            }
             // The fixed-size part of the records that are read below.
             let min_len = match self.typ {
                 0x0000 => 4,                            // BrtRowHdr
@@ -178,6 +198,7 @@ where
                 0x0000 => {
                     // BrtRowHdr
                     self.row = read_u32(&self.buf);
+                    self.col = None;
                     if self.row > 0x0010_0000 {
                         return Ok(None); // invalid row
                     }
