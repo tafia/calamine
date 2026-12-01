@@ -229,8 +229,8 @@ fn test_is_date_format() {
         ("\\(aaa\\)", CellFormat::DateTime),
         ("aaaa\\ h:mm", CellFormat::DateTime),
         // `bb` and `bbbb` are the Buddhist era year.
-        ("bbbb", CellFormat::DateTime),
         ("bb", CellFormat::DateTime),
+        ("bbbb", CellFormat::DateTime),
         ("BBBB", CellFormat::DateTime),
         ("\"Year \"bbbb", CellFormat::DateTime),
         //
@@ -282,8 +282,8 @@ fn test_is_date_format() {
         ("0\\ \\a", CellFormat::Other),
         ("\"aaa\"0", CellFormat::Other),
         ("[$-411]0", CellFormat::Other),
-        ("0\"b\"", CellFormat::Other),
         ("0\\B", CellFormat::Other),
+        ("0\"b\"", CellFormat::Other),
         ("[Blue]0", CellFormat::Other),
     ];
 
