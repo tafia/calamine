@@ -45,9 +45,14 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
             (']', ..) => brackets = brackets.saturating_sub(1),
             ('a' | 'A', _, _, false, 0) => ap = true,
             ('p' | 'm' | '/' | 'P' | 'M', _, _, true, 0) => return CellFormat::DateTime,
-            ('d' | 'm' | 'h' | 'y' | 's' | 'D' | 'M' | 'H' | 'Y' | 'S', _, _, false, 0) => {
-                return CellFormat::DateTime
-            }
+            // `bb` and `bbbb` are the Buddhist era year.
+            (
+                'd' | 'm' | 'h' | 'y' | 's' | 'b' | 'D' | 'M' | 'H' | 'Y' | 'S' | 'B',
+                _,
+                _,
+                false,
+                0,
+            ) => return CellFormat::DateTime,
             _ => {
                 if hms && s.eq_ignore_ascii_case(&prev) {
                     // ok ...
@@ -223,6 +228,11 @@ fn test_is_date_format() {
         ("AAAA", CellFormat::DateTime),
         ("\\(aaa\\)", CellFormat::DateTime),
         ("aaaa\\ h:mm", CellFormat::DateTime),
+        // `bb` and `bbbb` are the Buddhist era year.
+        ("bb", CellFormat::DateTime),
+        ("bbbb", CellFormat::DateTime),
+        ("BBBB", CellFormat::DateTime),
+        ("\"Year \"bbbb", CellFormat::DateTime),
         //
         // TimeDelta.
         //
@@ -272,6 +282,9 @@ fn test_is_date_format() {
         ("0\\ \\a", CellFormat::Other),
         ("\"aaa\"0", CellFormat::Other),
         ("[$-411]0", CellFormat::Other),
+        ("0\\B", CellFormat::Other),
+        ("0\"b\"", CellFormat::Other),
+        ("[Blue]0", CellFormat::Other),
     ];
 
     for (format, expected) in test_data {
