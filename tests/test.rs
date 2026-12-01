@@ -690,6 +690,36 @@ fn test_xls_formula_utf16_string() {
 }
 
 #[test]
+fn test_strings_starting_with_byte_order_mark() {
+    // Test that UTF-16 strings in xlsb and xls files are read as written when
+    // they start with U+FEFF, U+FFFE or bytes that look like a UTF-8 byte order
+    // mark ("믯¿"), and match the xlsx file saved from the same workbook.
+    for test_file in ["string_bom.xlsx", "string_bom.xlsb", "string_bom.xls"] {
+        let mut workbook = open_workbook_auto(test_path(test_file)).unwrap();
+        let range = workbook.worksheet_range("Sheet1").unwrap();
+        let values: Vec<_> = range.rows().skip(1).map(|row| row[1].clone()).collect();
+        assert_eq!(
+            values,
+            [
+                String("\u{feff}abc".to_string()),
+                String("\u{fffe}abc".to_string()),
+                String("믯¿abc".to_string()),
+                String("abc".to_string()),
+                String("\u{feff}abc".to_string()),
+            ],
+            "{test_file}"
+        );
+
+        let formula = workbook.worksheet_formula("Sheet1").unwrap();
+        assert_eq!(
+            formula.get_value((5, 1)),
+            Some(&"\"\u{feff}abc\"".to_string()),
+            "{test_file}"
+        );
+    }
+}
+
+#[test]
 fn test_xlsb_formula_references() {
     // Test that relative, absolute and mixed cell and area references, on the
     // same sheet and on another sheet, are read from xlsb formulas.
