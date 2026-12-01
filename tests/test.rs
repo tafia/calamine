@@ -6169,3 +6169,8 @@ fn test_all_range_new_end_column_before_start() {
     // even though its end row is after its start row.
     let _ = Range::<Data>::new((0, 5), (3, 1));
 }
+
+// Where possible try to avoid adding tests to the end of the file since that it
+// is likely to cause merge conflicts with upstream changes. If your test is
+// related to a similar test above then place it near that test. If the test is
+// entirely new, then it can be added at the end of the file, above this comment.
