@@ -221,8 +221,6 @@ pub fn format_excel_f64(value: f64, format: Option<&CellFormat>, is_1904: bool) 
     format_excel_f64_ref(value, format, is_1904).into()
 }
 
-/// Ported from openpyxl, MIT License
-/// https://foss.heptapod.net/openpyxl/openpyxl/-/blob/a5e197c530aaa49814fd1d993dd776edcec35105/openpyxl/styles/tests/test_number_style.py
 #[test]
 fn test_is_date_format() {
     let test_data = [
