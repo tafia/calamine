@@ -332,14 +332,82 @@ fn test_ods_cached_error_text() {
     range_eq!(
         range,
         [
-            [String("#DIV/0!".to_string())],
-            [String("#DIV/0!".to_string())],
+            [Error(Div0)],
+            [Error(Div0)],
             [String("".to_string())],
-            [String("cached".to_string())],
+            [Error(Other("cached".to_string()))],
         ]
     );
     let formulas = excel.worksheet_formula("Sheet1").unwrap();
     range_eq!(formulas, [["of:=1/0"]; 4]);
+}
+
+#[test]
+fn test_ods_error_values() {
+    // Test that ods error cells are read as error values. The errors are stored
+    // as the text that LibreOffice displays, so the error values that aren't
+    // recognized, including those in other languages, are read with their text.
+    // See issue #355.
+    let mut excel: Ods<_> = wb("ods_error_values_en.ods");
+    let range = excel.worksheet_range("Sheet1").unwrap();
+    range_eq!(
+        range,
+        [
+            [Error(Div0)],
+            [Error(NA)],
+            [Error(Name)],
+            [Error(Other("Err:509".to_string()))],
+            [Error(Num)],
+            [Error(Other("Err:502".to_string()))],
+            [Error(Value)],
+        ]
+    );
+
+    let mut excel: Ods<_> = wb("ods_error_values_de.ods");
+    let range = excel.worksheet_range("Sheet1").unwrap();
+    range_eq!(
+        range,
+        [
+            [Error(Div0)],
+            [Error(Other("#NV".to_string()))],
+            [Error(Name)],
+            [Error(Other("Fehler:509".to_string()))],
+            [Error(Other("#ZAHL!".to_string()))],
+            [Error(Other("Fehler:502".to_string()))],
+            [Error(Other("#WERT!".to_string()))],
+        ]
+    );
+
+    // Excel writes the error values in English, with a different value type.
+    let mut excel: Ods<_> = wb("ods_error_values_excel.ods");
+    let range = excel.worksheet_range("Errors").unwrap();
+    range_eq!(
+        range,
+        [
+            [String("case".to_string()), String("formula".to_string())],
+            [String("div0".to_string()), Error(Div0)],
+            [String("na".to_string()), Error(NA)],
+            [String("num".to_string()), Error(Num)],
+            [String("value".to_string()), Error(Value)],
+            [String("null".to_string()), Error(Null)],
+            [String("name".to_string()), Error(Name)],
+            [String("ref_literal".to_string()), Error(Ref)],
+            [String("ref_indirect".to_string()), Error(Ref)],
+            [String("calc".to_string()), Error(Value)],
+            [String("spill".to_string()), Error(Value)],
+            [String("spill_blocker".to_string()), String("x".to_string())],
+            [String("text_na".to_string()), String("#N/A".to_string())],
+            [
+                String("text_div0".to_string()),
+                String("#DIV/0!".to_string())
+            ],
+            [
+                String("formula_text_na".to_string()),
+                String("#N/A".to_string())
+            ],
+            [String("number".to_string()), Float(1.5)],
+        ]
+    );
 }
 
 #[test]
