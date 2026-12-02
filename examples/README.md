@@ -11,6 +11,9 @@ This directory contains some example of Calamine usage.
   Excel file to CSV.
 - `search_errors.rs`: Recursively searches a directory for Excel files and
   checks them for errors.
+- `cell_stream.rs`: Streams the cells of each worksheet in an XLSX file
+  one at a time, without loading the whole worksheet, optionally stopping after
+  a number of rows.
 - `xlsx_formula_stream.rs`: Streams XLSX cell values and formula text in one
   worksheet pass.
 - `xlsx_style_stream.rs`: Streams XLSX cell values and cell styles in one

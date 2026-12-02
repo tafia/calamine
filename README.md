@@ -119,6 +119,31 @@ opening the workbook with default settings.
 As a result, setting the header row only applies afterward and does not
 provide any performance benefits.
 
+### Reader: Streaming cells
+
+For `xlsx` and `xlsb` files, `worksheet_cells_reader()` reads the cells of a
+worksheet one at a time, in row order, without loading the whole worksheet into
+memory. This is useful for very large worksheets, or when only the first rows,
+such as the header row, are needed.
+
+```rust
+use calamine::{Xlsx, open_workbook};
+
+let mut excel: Xlsx<_> = open_workbook("file.xlsx").unwrap();
+let mut reader = excel.worksheet_cells_reader("Sheet1").unwrap();
+
+// Read the cells of the first row only.
+while let Some(cell) = reader.next_cell().unwrap() {
+    let (row, col) = cell.get_position();
+    if row > 0 {
+        break;
+    }
+    println!("row={row}, col={col}, value={:?}", cell.get_value());
+}
+```
+
+See also the `cell_stream.rs` example.
+
 ### Reader: More complex
 
 Let's assume
