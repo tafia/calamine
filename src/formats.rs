@@ -22,7 +22,13 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
     // Number of consecutive unescaped `a` chars, as `aaa` and `aaaa` are the
     // day of the week.
     let mut a_run = 0u8;
-    for s in format.chars() {
+    // Chars left of a `General` token, which isn't a date.
+    let mut skip = 0u8;
+    for (i, s) in format.char_indices() {
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
         if !escaped && !is_quote && brackets == 0 && s.eq_ignore_ascii_case(&'a') {
             a_run += 1;
             if a_run == 3 {
@@ -53,6 +59,20 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
                 false,
                 0,
             ) => return CellFormat::DateTime,
+            // `General` is the general number format, not the `g` era name.
+            ('g' | 'G', _, _, _, 0)
+                if format
+                    .get(i..i + 7)
+                    .is_some_and(|w| w.eq_ignore_ascii_case("general")) =>
+            {
+                skip = 6;
+            }
+            // `e` is the era year and `g` the era name, but an unescaped `E+`
+            // or `E-` is scientific notation.
+            ('e' | 'E', _, _, false, 0) if !format[i + 1..].starts_with(['+', '-']) => {
+                return CellFormat::DateTime
+            }
+            ('g' | 'G', _, _, false, 0) => return CellFormat::DateTime,
             _ => {
                 if hms && s.eq_ignore_ascii_case(&prev) {
                     // ok ...
@@ -233,6 +253,15 @@ fn test_is_date_format() {
         ("bbbb", CellFormat::DateTime),
         ("BBBB", CellFormat::DateTime),
         ("\"Year \"bbbb", CellFormat::DateTime),
+        // `e` is the era year and `g` the era name.
+        ("e", CellFormat::DateTime),
+        ("E", CellFormat::DateTime),
+        ("g", CellFormat::DateTime),
+        ("ee", CellFormat::DateTime),
+        ("ggg", CellFormat::DateTime),
+        ("e\\+", CellFormat::DateTime),
+        ("[$-404]e", CellFormat::DateTime),
+        ("[$-411]ggge", CellFormat::DateTime),
         //
         // TimeDelta.
         //
@@ -285,6 +314,15 @@ fn test_is_date_format() {
         ("0\\B", CellFormat::Other),
         ("0\"b\"", CellFormat::Other),
         ("[Blue]0", CellFormat::Other),
+        // `E+` and `E-` are scientific notation and `General` is not a date.
+        ("0\\e", CellFormat::Other),
+        ("0\\g", CellFormat::Other),
+        ("0\"e\"", CellFormat::Other),
+        ("General", CellFormat::Other),
+        ("0.0e+00", CellFormat::Other),
+        ("##0.0E-0", CellFormat::Other),
+        ("0.00E+00", CellFormat::Other),
+        ("\"$\"General", CellFormat::Other),
     ];
 
     for (format, expected) in test_data {
