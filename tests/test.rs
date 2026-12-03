@@ -121,6 +121,117 @@ fn test_xlsx_error_cell_values() {
 }
 
 #[test]
+fn test_xlsx_xml_encoding_euc_kr() {
+    // Test that XML parts that declare EUC-KR are decoded: with a declaration
+    // over 8 KiB, and with Korean text at the start, after 8 KiB of ASCII, or
+    // after a character whose bytes are also valid UTF-8. See issue #821.
+    let mut xlsx: Xlsx<_> = wb("xml_encoding_euc_kr.xlsx");
+
+    let range = xlsx.worksheet_range("시트1").unwrap();
+    let expected_range = [[
+        String("공유 문자열".to_string()),
+        String("인라인 문자열".to_string()),
+    ]];
+    range_eq!(range, expected_range);
+}
+
+#[test]
+fn test_xlsx_xml_encoding_short_reads() {
+    // Test that the encoding of an XML part is found when the file is read a
+    // few bytes at a time, with interrupted reads. See issue #821.
+    use std::io::{Read, Seek, SeekFrom};
+
+    struct ShortReads {
+        file: File,
+        interrupted: bool,
+    }
+
+    impl Read for ShortReads {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.interrupted = !self.interrupted;
+            if self.interrupted {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            let len = buf.len().min(7);
+            self.file.read(&mut buf[..len])
+        }
+    }
+
+    impl Seek for ShortReads {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.file.seek(pos)
+        }
+    }
+
+    let file = File::open(test_path("xml_encoding_euc_kr.xlsx")).unwrap();
+    let reader = ShortReads {
+        file,
+        interrupted: false,
+    };
+    let mut xlsx = Xlsx::new(reader).unwrap();
+
+    let range = xlsx.worksheet_range("시트1").unwrap();
+    let expected_range = [[
+        String("공유 문자열".to_string()),
+        String("인라인 문자열".to_string()),
+    ]];
+    range_eq!(range, expected_range);
+}
+
+#[test]
+fn test_xlsx_xml_encoding_utf16() {
+    // Test that XML parts in UTF-16 are decoded: in little endian with and
+    // without a BOM, and in big endian with a BOM. See issue #821.
+    let mut xlsx: Xlsx<_> = wb("xml_encoding_utf16.xlsx");
+
+    let range = xlsx.worksheet_range("시트1").unwrap();
+    let expected_range = [[
+        String("공유 문자열".to_string()),
+        String("인라인 문자열".to_string()),
+    ]];
+    range_eq!(range, expected_range);
+}
+
+#[test]
+fn test_xlsx_xml_encoding_utf8_declared_utf16() {
+    // Test that XML parts in UTF-8 that declare UTF-16 without a BOM are read as
+    // UTF-8. See issue #821.
+    let mut xlsx: Xlsx<_> = wb("xml_encoding_utf8_declared_utf16.xlsx");
+
+    let range = xlsx.worksheet_range("시트1").unwrap();
+    let expected_range = [[
+        String("공유 문자열".to_string()),
+        String("인라인 문자열".to_string()),
+    ]];
+    range_eq!(range, expected_range);
+}
+
+#[test]
+fn test_xlsx_xml_encoding_pivot_cache() {
+    // Test that a pivot cache definition in EUC-KR is decoded, and that one with
+    // a byte that can't be decoded returns an error instead of panicking. See
+    // issue #821.
+    let mut xlsx: Xlsx<_> = wb("xml_encoding_pivot_cache.xlsx");
+    let pivot_tables = xlsx.pivot_tables().unwrap();
+
+    let rows: Vec<Vec<Data>> = xlsx
+        .pivot_table_data(&pivot_tables, "Sheet1", "PivotTable1")
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            vec![String("이름".to_string())],
+            vec![String("a".to_string())]
+        ]
+    );
+
+    let result = xlsx.pivot_table_data(&pivot_tables, "Sheet1", "PivotTable2");
+    assert!(matches!(result, Err(calamine::XlsxError::Xml(_))));
+}
+
+#[test]
 fn test_xlsx_rich_text_shared_strings() {
     // Test that shared strings with rich text runs are read as plain strings.
     // See issue #9.
