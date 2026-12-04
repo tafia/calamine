@@ -226,7 +226,7 @@ impl XlsEncoding {
             }
         };
 
-        s.push_str(&self.encoding.decode(&bytes).0);
+        s.push_str(&self.encoding.decode_without_bom_handling(&bytes).0);
         (l, ub)
     }
 

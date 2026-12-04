@@ -425,7 +425,7 @@ impl<RS: Read + Seek> Xlsb<RS> {
                         check_record_len("BrtBundleSh record length", len, 12 + rel_len)?;
                         let relid = &buf[12..12 + rel_len];
                         // converts utf16le to utf8 for HashMap search
-                        let relid = UTF_16LE.decode(relid).0;
+                        let relid = UTF_16LE.decode_without_bom_handling(relid).0;
                         let Some(target) = relationships.get(&*relid) else {
                             return Err(XlsbError::Unrecognized {
                                 typ: "sheet relationship id",
@@ -1096,7 +1096,7 @@ fn wide_str<'a>(buf: &'a [u8], str_len: &mut usize) -> Result<Cow<'a, str>, Xlsb
     }
     *str_len = 4 + len * 2;
     let s = &buf[4..*str_len];
-    Ok(UTF_16LE.decode(s).0)
+    Ok(UTF_16LE.decode_without_bom_handling(s).0)
 }
 
 /// A zero-based row and a column field in the form `push_cell_ref()` takes.
@@ -1298,7 +1298,11 @@ fn parse_formula(
                 stack.push(formula.len());
                 formula.push('\"');
                 let cch = read_u16(&rgce[0..2]) as usize;
-                formula.push_str(&UTF_16LE.decode(&rgce[2..2 + 2 * cch]).0);
+                formula.push_str(
+                    &UTF_16LE
+                        .decode_without_bom_handling(&rgce[2..2 + 2 * cch])
+                        .0,
+                );
                 formula.push('\"');
                 rgce = &rgce[2 + 2 * cch..];
             }
