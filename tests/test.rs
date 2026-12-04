@@ -6244,6 +6244,26 @@ fn test_xlsx_non_utf8_zip_entry_name() {
 }
 
 #[test]
+fn test_xlsx_v_whitespace() {
+    // Test that a shared string index or a number padded with spaces in a `<v>`
+    // element is read as if it had no spaces. The file is hand-made: Excel
+    // doesn't write the spaces, but it reads these cells as expected.
+    let mut xlsx: Xlsx<_> = wb("xlsx_v_whitespace.xlsx");
+    let range = xlsx.worksheet_range("Sheet1").unwrap();
+    range_eq!(
+        range,
+        [
+            [
+                String("two".to_string()),
+                String("two".to_string()),
+                String("one".to_string())
+            ],
+            [Float(0.0003), Float(0.0003), Float(2.5)],
+        ]
+    );
+}
+
+#[test]
 fn test_all_zip_local_header_mismatch() {
     // Test that a zip entry whose local header name doesn't match its central
     // directory name returns a zip error when it is read, either when the file

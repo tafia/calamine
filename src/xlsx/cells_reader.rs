@@ -835,7 +835,10 @@ fn read_v<'s>(
             if v.is_empty() {
                 return Ok(DataRef::Empty);
             }
-            let idx = atoi_simd::parse::<usize, true, false>(v.as_bytes()).unwrap_or(0);
+            // Convert the index string to an integer while ignoring any whitespace padding.
+            let idx = atoi_simd::parse::<usize, true, false>(v.as_bytes())
+                .or_else(|_| atoi_simd::parse::<usize, true, false>(v.trim_ascii().as_bytes()))
+                .unwrap_or(0);
             ctx.strings
                 .get(idx)
                 .map(|s| DataRef::SharedString(s))
@@ -858,8 +861,9 @@ fn read_v<'s>(
                 return Ok(DataRef::Empty);
             }
             // If type is not known, we try to parse as Float for utility, but fall back to
-            // String if this fails.
+            // String if this fails. Any whitespace padding around the number is ignored.
             fast_float2::parse::<f64, _>(v.as_bytes())
+                .or_else(|_| fast_float2::parse::<f64, _>(v.trim_ascii().as_bytes()))
                 .map(|n| format_excel_f64_ref(n, cell_format, ctx.is_1904))
                 .or_else(|_| {
                     if type_attr.is_none() {
