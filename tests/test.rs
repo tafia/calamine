@@ -675,6 +675,24 @@ fn test_xls_sheet_names() {
 }
 
 #[test]
+fn test_xls_biff8_strings_ignore_codepage() {
+    // Test that BIFF8 strings are read as UTF-16 when the CODEPAGE record is
+    // not 1200. This file has CODEPAGE 1252.
+    let mut excel: Xls<_> = wb("sheet_name_parsing.xls");
+    let range = excel.worksheet_range("Sheet1").unwrap();
+    let row = &range.rows().next().unwrap()[1..5];
+    assert_eq!(
+        row,
+        [
+            String("Orginaltitel".to_string()),
+            String("År".to_string()),
+            String("Regissör".to_string()),
+            String("Ditt betyg".to_string()),
+        ]
+    );
+}
+
+#[test]
 fn test_xls_read_from_memory() {
     // Test that an xls file is read from an in-memory buffer.
     const DATA_XLS: &[u8] = include_bytes!("sheet_name_parsing.xls");

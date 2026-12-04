@@ -210,26 +210,19 @@ impl XlsEncoding {
                 let l = min(stream.len(), len);
                 (l, l, Cow::Borrowed(&stream[..l]))
             }
-            Some(false) if self.encoding == UTF_16LE => {
+            // BIFF8 strings are UTF-16LE, whatever the CODEPAGE record says.
+            Some(false) => {
                 // Each byte is a UTF-16LE code unit with a 0x00 high byte,
                 // which is the char with the same value. A BOM cannot occur.
                 let l = min(stream.len(), len);
                 s.extend(stream[..l].iter().map(|&b| char::from(b)));
                 return (l, l);
             }
-            Some(false) => {
-                let l = min(stream.len(), len);
-
-                // add 0x00 high bytes to unicodes
-                let mut bytes = vec![0; l * 2];
-                for (i, sce) in stream.iter().take(l).enumerate() {
-                    bytes[2 * i] = *sce;
-                }
-                (l, l, Cow::Owned(bytes))
-            }
             Some(true) => {
                 let l = min(stream.len() / 2, len);
-                (l, 2 * l, Cow::Borrowed(&stream[..2 * l]))
+                let bytes = &stream[..2 * l];
+                s.push_str(&UTF_16LE.decode_without_bom_handling(bytes).0);
+                return (l, 2 * l);
             }
         };
 
@@ -289,5 +282,23 @@ mod encoding_test {
             (2, 2)
         );
         assert_eq!(value, "\u{80}\u{fffd}");
+    }
+
+    #[test]
+    fn biff8_strings_are_utf16_whatever_the_codepage() {
+        for codepage in [1252, 932] {
+            let encoding = XlsEncoding::from_codepage(codepage).unwrap();
+            for (bytes, flag) in [
+                (&[0xc5, b'r'][..], Some(false)),
+                (&[0xc5, 0x00, b'r', 0x00][..], Some(true)),
+            ] {
+                let mut value = String::new();
+                assert_eq!(
+                    encoding.decode_to(bytes, 2, &mut value, flag),
+                    (2, bytes.len())
+                );
+                assert_eq!(value, "År", "{codepage} {flag:?}");
+            }
+        }
     }
 }
