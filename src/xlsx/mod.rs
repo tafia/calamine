@@ -13,6 +13,7 @@ use std::collections::HashSet;
 use std::io::{BufReader, Cursor};
 use std::io::{Read, Seek};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use cfb::CompoundFile;
 use log::warn;
@@ -302,7 +303,7 @@ pub struct Xlsx<RS> {
     /// Cell (number) formats
     formats: Vec<CellFormat>,
     /// Cell styles, parallel to `formats`, indexed by the cell `s` attribute
-    styles: Vec<Style>,
+    styles: Arc<[Style]>,
     /// 1904 datetime system
     is_1904: bool,
     /// Metadata
@@ -454,10 +455,14 @@ impl<RS: Read + Seek> Xlsx<RS> {
             Some(x) => x?,
         };
 
+        // The fonts, fills, borders and number formats are each read once and
+        // shared by the styles that refer to them.
         let mut number_formats = HashMap::new();
-        let mut fonts: Vec<Font> = Vec::new();
-        let mut fills: Vec<Fill> = Vec::new();
-        let mut borders: Vec<Borders> = Vec::new();
+        let mut shared_number_formats: HashMap<u32, Arc<NumberFormat>> = HashMap::new();
+        let mut fonts: Vec<Arc<Font>> = Vec::new();
+        let mut fills: Vec<Arc<Fill>> = Vec::new();
+        let mut borders: Vec<Arc<Borders>> = Vec::new();
+        let mut styles = Vec::new();
 
         let mut buf = Vec::with_capacity(1024);
         let mut inner_buf = Vec::with_capacity(1024);
@@ -486,7 +491,8 @@ impl<RS: Read + Seek> Xlsx<RS> {
                     inner_buf.clear();
                     match xml.read_event_into(&mut inner_buf) {
                         Ok(Event::Start(e)) if e.local_name().as_ref() == "font" => {
-                            fonts.push(style_parser::parse_font(&mut xml, &theme_colors)?);
+                            fonts
+                                .push(Arc::new(style_parser::parse_font(&mut xml, &theme_colors)?));
                         }
                         Ok(Event::End(e)) if e.local_name().as_ref() == "fonts" => break,
                         Ok(Event::Eof) => return Err(XlsxError::XmlEof("fonts")),
@@ -498,7 +504,8 @@ impl<RS: Read + Seek> Xlsx<RS> {
                     inner_buf.clear();
                     match xml.read_event_into(&mut inner_buf) {
                         Ok(Event::Start(e)) if e.local_name().as_ref() == "fill" => {
-                            fills.push(style_parser::parse_fill(&mut xml, &theme_colors)?);
+                            fills
+                                .push(Arc::new(style_parser::parse_fill(&mut xml, &theme_colors)?));
                         }
                         Ok(Event::End(e)) if e.local_name().as_ref() == "fills" => break,
                         Ok(Event::Eof) => return Err(XlsxError::XmlEof("fills")),
@@ -510,7 +517,11 @@ impl<RS: Read + Seek> Xlsx<RS> {
                     inner_buf.clear();
                     match xml.read_event_into(&mut inner_buf) {
                         Ok(Event::Start(e)) if e.local_name().as_ref() == "border" => {
-                            borders.push(style_parser::parse_border(&mut xml, &e, &theme_colors)?);
+                            borders.push(Arc::new(style_parser::parse_border(
+                                &mut xml,
+                                &e,
+                                &theme_colors,
+                            )?));
                         }
                         Ok(Event::End(e)) if e.local_name().as_ref() == "borders" => break,
                         Ok(Event::Eof) => return Err(XlsxError::XmlEof("borders")),
@@ -547,7 +558,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
                                 })
                                 .and_then(|id| fonts.get(id));
                             if let Some(font) = font {
-                                style = style.set_font(font.clone());
+                                style = style.set_font(Arc::clone(font));
                             }
 
                             let fill = fill_id
@@ -556,7 +567,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
                                 })
                                 .and_then(|id| fills.get(id));
                             if let Some(fill) = fill {
-                                style = style.set_fill(fill.clone());
+                                style = style.set_fill(Arc::clone(fill));
                             }
 
                             let border = border_id
@@ -565,22 +576,27 @@ impl<RS: Read + Seek> Xlsx<RS> {
                                 })
                                 .and_then(|id| borders.get(id));
                             if let Some(border) = border {
-                                style = style.set_borders(border.clone());
+                                style = style.set_borders(Arc::clone(border));
                             }
 
                             if let Some(val) = num_fmt_id {
                                 if let Ok(id) = atoi_simd::parse::<u32, true, false>(val.as_bytes())
                                 {
-                                    let format_code = number_formats
-                                        .get(val)
-                                        .cloned()
-                                        .or_else(|| {
-                                            builtin_format_code_by_id(id).map(str::to_string)
-                                        })
-                                        .unwrap_or_else(|| "General".to_string());
-                                    style = style.set_number_format(
-                                        NumberFormat::new(format_code).set_format_id(id),
-                                    );
+                                    let number_format =
+                                        shared_number_formats.entry(id).or_insert_with(|| {
+                                            let format_code = number_formats
+                                                .get(val)
+                                                .cloned()
+                                                .or_else(|| {
+                                                    builtin_format_code_by_id(id)
+                                                        .map(str::to_string)
+                                                })
+                                                .unwrap_or_else(|| "General".to_string());
+                                            Arc::new(
+                                                NumberFormat::new(format_code).set_format_id(id),
+                                            )
+                                        });
+                                    style = style.set_number_format(Arc::clone(number_format));
                                 }
                             }
 
@@ -611,7 +627,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
                                 }
                             }
 
-                            self.styles.push(style);
+                            styles.push(style);
                         }
                         Ok(Event::End(e)) if e.local_name().as_ref() == "cellXfs" => break,
                         Ok(Event::Eof) => return Err(XlsxError::XmlEof("cellXfs")),
@@ -625,6 +641,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
                 _ => (),
             }
         }
+        self.styles = styles.into();
         Ok(())
     }
 
@@ -2842,7 +2859,7 @@ impl<RS: Read + Seek> Reader<RS> for Xlsx<RS> {
             workbook_name: "workbook.xml".to_string(),
             strings: Vec::new(),
             formats: Vec::new(),
-            styles: Vec::new(),
+            styles: Arc::default(),
             is_1904: false,
             sheets: Vec::new(),
             tables: None,
@@ -5192,7 +5209,7 @@ mod tests {
             sheets: vec![],
             tables: None,
             formats: vec![],
-            styles: vec![],
+            styles: Arc::default(),
             is_1904: false,
             metadata: Metadata::default(),
             workbook_properties: None,
@@ -5245,7 +5262,7 @@ mod tests {
             sheets: vec![],
             tables: None,
             formats: vec![],
-            styles: vec![],
+            styles: Arc::default(),
             is_1904: false,
             metadata: Metadata::default(),
             workbook_properties: None,
