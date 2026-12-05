@@ -39,6 +39,10 @@ const MAX_ROWS: u32 = 1_048_576;
 /// Maximum number of columns allowed in an ODS file (matches XLSX limit).
 const MAX_COLUMNS: u32 = 16_384;
 
+/// Maximum number of spaces that `text:s` elements canadd to a cell. This is
+/// the maximum length of a cell string in Excel.
+const MAX_CELL_SPACES: usize = 32_767;
+
 /// Maximum size of the `meta.xml` document properties part.
 const MAX_META_XML_SIZE: u64 = 1024 * 1024;
 
@@ -765,6 +769,7 @@ where
         // also stores error text in the content with an empty string-value.
         let mut s = String::new();
         let mut first_paragraph = true;
+        let mut cell_spaces = 0;
         loop {
             buf.clear();
             match reader.read_event_into(buf) {
@@ -798,13 +803,22 @@ where
                     }
                 }
                 Ok(Event::Start(e)) if e.name() == QName("text:s") => {
-                    let count = match e.raw_attr("text:c")? {
+                    let count: i32 = match e.raw_attr("text:c")? {
                         Some(v) => decode_attr(v)?.parse()?,
                         None => 1,
                     };
-                    for _ in 0..count {
-                        s.push(' ');
+
+                    // Cap the "text:c" spaces so that a large count can't exhaust memory.
+                    let count = usize::try_from(count).unwrap_or(0);
+                    let cap = count.min(MAX_CELL_SPACES - cell_spaces);
+                    if count > cap {
+                        warn!(
+                            "ods space count capped ({count} -> {cap}, max spaces {MAX_CELL_SPACES})"
+                        );
                     }
+
+                    s.extend(std::iter::repeat_n(' ', cap));
+                    cell_spaces += cap;
                 }
                 Ok(Event::Start(e)) if e.name() == QName("text:tab") => s.push('\t'),
                 Ok(Event::Start(e)) if e.name() == QName("text:line-break") => s.push('\n'),
