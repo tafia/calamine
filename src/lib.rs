@@ -1378,6 +1378,31 @@ impl<T: CellType> Range<T> {
         }
     }
 
+    /// Consume the `Range` and iterate over its rows as owned vectors.
+    ///
+    /// Cell values are moved into each row without cloning. Empty ranges yield no rows.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use calamine::{Data, Range};
+    ///
+    /// let mut range = Range::new((1, 1), (2, 2));
+    /// range.set_value((1, 1), Data::Int(42));
+    ///
+    /// let rows: Vec<Vec<Data>> = range.into_rows().collect();
+    /// assert_eq!(rows[0], vec![Data::Int(42), Data::Empty]);
+    /// assert_eq!(rows[1], vec![Data::Empty, Data::Empty]);
+    /// ```
+    pub fn into_rows(self) -> IntoRows<T> {
+        // An empty range has no cells, so a nonzero width still yields no rows.
+        let width = self.width().max(1);
+        IntoRows {
+            inner: self.inner.into_iter(),
+            width,
+        }
+    }
+
     /// Get an iterator over the used cells in a `Range`.
     ///
     /// This method returns an iterator over the used cells in a range. The
@@ -1971,6 +1996,34 @@ impl<'a, T: 'a + CellType> DoubleEndedIterator for Rows<'a, T> {
 }
 
 impl<'a, T: 'a + CellType> ExactSizeIterator for Rows<'a, T> {}
+
+/// An iterator over the owned rows of a [`Range`].
+///
+/// Created by [`Range::into_rows`].
+#[derive(Debug)]
+pub struct IntoRows<T: CellType> {
+    inner: std::vec::IntoIter<T>,
+    width: usize,
+}
+
+impl<T: CellType> Iterator for IntoRows<T> {
+    type Item = Vec<T>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.inner.len() == 0 {
+            None
+        } else {
+            Some(self.inner.by_ref().take(self.width).collect())
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let rows = self.inner.len() / self.width;
+        (rows, Some(rows))
+    }
+}
+
+impl<T: CellType> ExactSizeIterator for IntoRows<T> {}
 
 // -----------------------------------------------------------------------
 // The `Table` struct.
@@ -2582,4 +2635,40 @@ where
 {
     let data = Data::deserialize(deserializer)?;
     Ok(data.as_datetime().ok_or_else(|| data.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Data, Range};
+
+    #[test]
+    fn test_all_range_into_rows() {
+        // Test that empty ranges yield no rows and offset ranges move cells in row order. See issue #173.
+        let mut empty = Range::<Data>::empty().into_rows();
+        assert_eq!(empty.size_hint(), (0, Some(0)));
+        assert_eq!(empty.next(), None);
+
+        let label = String::from("first");
+        let label_ptr = label.as_ptr();
+        let mut range = Range::new((3, 4), (4, 5));
+        range.set_value((3, 4), Data::String(label));
+        range.set_value((4, 5), Data::Int(42));
+
+        let mut rows = range.into_rows();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.size_hint(), (2, Some(2)));
+        let first = rows.next().unwrap();
+        assert_eq!(
+            first,
+            vec![Data::String(String::from("first")), Data::Empty]
+        );
+        let Data::String(label) = &first[0] else {
+            panic!("expected a string cell");
+        };
+        assert_eq!(label.as_ptr(), label_ptr);
+        assert_eq!(rows.size_hint(), (1, Some(1)));
+        assert_eq!(rows.next(), Some(vec![Data::Empty, Data::Int(42)]));
+        assert_eq!(rows.len(), 0);
+        assert_eq!(rows.next(), None);
+    }
 }
