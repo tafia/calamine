@@ -860,6 +860,18 @@ fn sparse_bounds<T: CellType>(cells: &[Cell<T>]) -> Option<((u32, u32), (u32, u3
     }))
 }
 
+/// Number of cells in a dense range from `start` to `end`.
+fn dense_len(start: (u32, u32), end: (u32, u32)) -> usize {
+    let rows = u64::from(end.0 - start.0) + 1;
+    let cols = u64::from(end.1 - start.1) + 1;
+    usize::try_from(rows * cols).unwrap_or(usize::MAX)
+}
+
+/// Number of cells in the range that [`Range::from_sparse()`] would build.
+pub(crate) fn sparse_len<T: CellType>(cells: &[Cell<T>]) -> usize {
+    sparse_bounds(cells).map_or(0, |(start, end)| dense_len(start, end))
+}
+
 impl<T: CellType> Range<T> {
     /// Creates a new `Range` with default values.
     ///
@@ -1125,9 +1137,7 @@ impl<T: CellType> Range<T> {
             Some(bounds) => bounds,
             None => return Ok(Range::empty()),
         };
-        let rows = u64::from(end.0 - start.0) + 1;
-        let cols = u64::from(end.1 - start.1) + 1;
-        let requested = usize::try_from(rows * cols).unwrap_or(usize::MAX);
+        let requested = dense_len(start, end);
         if requested > MAX_CELLS {
             return Err(CellLimitExceeded {
                 requested,
