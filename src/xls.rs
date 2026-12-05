@@ -23,8 +23,8 @@ use crate::utils::{
 };
 use crate::vba::VbaProject;
 use crate::{
-    oleps, Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, Range, Reader, Sheet,
-    SheetType, SheetVisible, WorkbookProperties,
+    oleps, sparse_len, Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, Range, Reader,
+    Sheet, SheetType, SheetVisible, WorkbookProperties, MAX_CELLS,
 };
 
 /// An enum for XLS specific errors.
@@ -186,7 +186,7 @@ fn cfb_err(e: std::io::Error) -> XlsError {
 }
 
 /// Options to perform specialized parsing.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct XlsOptions {
     /// Force a spreadsheet to be interpreted using a particular code page.
@@ -200,6 +200,24 @@ pub struct XlsOptions {
     pub force_codepage: Option<u16>,
     /// Row to use as header
     pub header_row: HeaderRow,
+    /// Maximum number of cells in the worksheet and formula ranges of all the
+    /// sheets. Defaults to [`MAX_CELLS`].
+    ///
+    /// `Xls` reads every sheet when the file is opened, so a small file with
+    /// cells far apart on several sheets could otherwise use a large amount of
+    /// memory. Opening a workbook with more cells returns
+    /// [`XlsError::CellLimitExceeded`].
+    pub max_cells: usize,
+}
+
+impl Default for XlsOptions {
+    fn default() -> Self {
+        XlsOptions {
+            force_codepage: None,
+            header_row: HeaderRow::default(),
+            max_cells: MAX_CELLS,
+        }
+    }
 }
 
 struct SheetData {
@@ -707,6 +725,7 @@ impl<RS: Read + Seek> Xls<RS> {
         debug!("defined_names: {defined_names:?}");
 
         let mut sheets = BTreeMap::new();
+        let mut total_cells = 0usize;
         let fmla_sheet_names = sheet_names
             .iter()
             .map(|(_, n)| quote_sheet_name(n).into_owned())
@@ -853,6 +872,18 @@ impl<RS: Read + Seek> Xls<RS> {
                     Ok(f) => formulas[index] = Cell::new(pos, f),
                     Err(e) => debug!("{e}"),
                 }
+            }
+
+            // Check the cells of all the sheets so far against the limit
+            // before allocating this sheet's ranges.
+            total_cells = total_cells
+                .saturating_add(sparse_len(&cells))
+                .saturating_add(sparse_len(&formulas));
+            if total_cells > self.options.max_cells {
+                return Err(XlsError::CellLimitExceeded {
+                    requested: total_cells,
+                    max: self.options.max_cells,
+                });
             }
 
             let range = Range::from_sparse(cells)?;
