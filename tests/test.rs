@@ -3920,6 +3920,24 @@ fn test_ods_tabs_line_breaks() {
 }
 
 #[test]
+fn test_ods_large_space_count() {
+    // Test that the spaces that text:s elements add to an ods cell are capped
+    // at the maximum length of an Excel cell string, so that a large count
+    // can't exhaust memory. See issue #847.
+    let mut ods: Ods<_> = wb("ods_large_space_count.ods");
+    let range = ods.worksheet_range("Sheet1").unwrap();
+    let spaces = " ".repeat(32_767);
+
+    range_eq!(
+        range,
+        [
+            [String(format!("a{spaces}bc"))],
+            [String("d   e".to_string())],
+        ]
+    );
+}
+
+#[test]
 fn test_xlsx_no_header() {
     // Test that the header row option on a sheet without a header skips the
     // rows above it.
