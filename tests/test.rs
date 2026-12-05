@@ -6306,6 +6306,49 @@ fn test_all_range_new_end_column_before_start() {
     let _ = Range::<Data>::new((0, 5), (3, 1));
 }
 
+#[test]
+fn test_all_range_into_rows() {
+    // Test that empty ranges yield no rows and offset ranges move cells
+    // in row order without cloning. See issue #173.
+    let mut empty = Range::<Data>::empty().into_rows();
+    assert_eq!(empty.size_hint(), (0, Some(0)));
+    assert_eq!(empty.next(), None);
+
+    let label = std::string::String::from("first");
+    let label_ptr = label.as_ptr();
+    let mut range = Range::new((3, 4), (4, 5));
+    range.set_value((3, 4), Data::String(label));
+    range.set_value((4, 5), Data::Int(42));
+
+    let mut rows = range.into_rows();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.size_hint(), (2, Some(2)));
+
+    let cloned = rows.clone();
+    assert_eq!(cloned.len(), 2);
+
+    let first = rows.next().unwrap();
+    let expected_first = vec![
+        Data::String(std::string::String::from("first")),
+        Data::Empty,
+    ];
+    assert_eq!(first, expected_first);
+
+    let Data::String(label) = &first[0] else {
+        panic!("expected a string cell");
+    };
+    assert_eq!(label.as_ptr(), label_ptr);
+    assert_eq!(rows.size_hint(), (1, Some(1)));
+    assert_eq!(rows.next(), Some(vec![Data::Empty, Data::Int(42)]));
+    assert_eq!(rows.len(), 0);
+    assert_eq!(rows.next(), None);
+
+    let mut xlsx: Xlsx<_> = wb("xlsx_v_whitespace.xlsx");
+    let sheet = xlsx.worksheet_range("Sheet1").unwrap();
+    let expected: Vec<Vec<Data>> = sheet.rows().map(|r| r.to_vec()).collect();
+    assert_eq!(sheet.into_rows().collect::<Vec<_>>(), expected);
+}
+
 // Where possible try to avoid adding tests to the end of the file since that it
 // is likely to cause merge conflicts with upstream changes. If your test is
 // related to a similar test above then place it near that test. If the test is
