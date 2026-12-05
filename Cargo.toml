@@ -56,6 +56,9 @@ picture = []
 # `dates`: Backwards compatible synonym for the `chrono` feature.
 dates = ["chrono"]
 
+[lints.clippy]
+elidable_lifetime_names = "warn"
+
 [package.metadata.docs.rs]
 features = ["chrono", "picture"]
 rustdoc-args = ["--cfg", "docsrs"]

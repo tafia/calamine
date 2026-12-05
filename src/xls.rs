@@ -1479,7 +1479,7 @@ struct Record<'a> {
     cont: Vec<&'a [u8]>,
 }
 
-impl<'a> Record<'a> {
+impl Record<'_> {
     fn continue_record(&mut self) -> bool {
         if self.cont.is_empty() {
             false
