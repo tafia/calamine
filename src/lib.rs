@@ -197,7 +197,7 @@ impl fmt::Display for CellErrorType {
             CellErrorType::Num => write!(f, "#NUM!"),
             CellErrorType::Ref => write!(f, "#REF!"),
             CellErrorType::Value => write!(f, "#VALUE!"),
-            CellErrorType::GettingData => write!(f, "#DATA!"),
+            CellErrorType::GettingData => write!(f, "#GETTING_DATA"),
             CellErrorType::Spill => write!(f, "#SPILL!"),
             CellErrorType::Calc => write!(f, "#CALC!"),
             CellErrorType::Blocked => write!(f, "#BLOCKED!"),
