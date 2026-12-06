@@ -3992,13 +3992,15 @@ fn test_xls_oom_allocation() {
     assert_eq!(ws.len(), 1);
     assert_eq!(ws[0].0, "Colsale (Aug".to_string());
 
-    // The cfb crate rejects the malformed FAT up front.
+    // The cfb crate rejects the malformed compound file up front.
     let path = test_path("OOM_alloc3.xls");
-    match open_workbook::<Xls<_>, _>(path) {
-        Err(calamine::XlsError::Cfb(e)) if e.to_string().contains("FAT") => {}
-        Err(e) => panic!("Is expected to return a malformed-FAT error: {e}"),
-        Ok(_) => panic!("Is expected to return a malformed-FAT error"),
-    }
+    assert!(
+        matches!(
+            open_workbook::<Xls<_>, _>(path),
+            Err(calamine::XlsError::Cfb(_))
+        ),
+        "Is expected to return a Cfb error"
+    );
 }
 
 // Test that an SST table with an incorrect unique string count is read.
@@ -5964,14 +5966,12 @@ fn test_xlsb_short_formula_record() {
 #[test]
 fn test_xls_cfb_short_directory_chunk_does_not_panic() {
     // Test that a compound file whose directory stream length is not a multiple
-    // of 128 doesn't panic. The cfb crate rejects the inconsistent FAT up front,
-    // so the file is reported as malformed rather than read.
+    // of 128 returns a Cfb error instead of panicking.
     let path = test_path("cfb_dir_short_chunk_panic.xls");
-    match open_workbook::<Xls<_>, _>(path) {
-        Err(XlsError::Cfb(e)) if e.to_string().contains("Malformed FAT") => {}
-        Err(e) => panic!("Is expected to return a malformed-FAT error: {e}"),
-        Ok(_) => panic!("Is expected to return a malformed-FAT error"),
-    }
+    assert!(
+        matches!(open_workbook::<Xls<_>, _>(path), Err(XlsError::Cfb(_))),
+        "Is expected to return a Cfb error"
+    );
 }
 
 #[test]
@@ -5980,6 +5980,19 @@ fn test_xls_cfb_difat_chain_does_not_oom() {
     // unbounded allocation. See pull request #762.
     let path = test_path("cfb_difat_oom.xls");
     assert!(open_workbook::<Xls<_>, _>(path).is_err());
+}
+
+#[test]
+fn test_xls_cfb_fat_filler() {
+    // Test that an xls file whose unused FAT entries are filled with end of
+    // chain markers instead of free sector markers, as SheetJS writes them, is
+    // read the same as the original file. See issue #837.
+    let mut xls: Xls<_> = wb("xls_cfb_fat_filler.xls");
+    let mut original: Xls<_> = wb("date.xls");
+    let range = xls.worksheet_range("Sheet1").unwrap();
+    let expected = original.worksheet_range("Sheet1").unwrap();
+
+    assert_eq!(range, expected);
 }
 
 #[test]
