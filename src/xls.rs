@@ -1140,7 +1140,23 @@ fn parse_rk(r: &[u8], formats: &[CellFormat], is_1904: bool) -> Result<Cell<Data
 }
 
 fn parse_merge_cells(r: &[u8], merge_cells: &mut Vec<Dimensions>) -> Result<(), XlsError> {
+    if r.len() < 2 {
+        return Err(XlsError::Len {
+            typ: "merge cells count",
+            expected: 2,
+            found: r.len(),
+        });
+    }
+
     let count = read_u16(r);
+    let expected = 2 + usize::from(count) * 8;
+    if r.len() < expected {
+        return Err(XlsError::Len {
+            typ: "merge cells",
+            expected,
+            found: r.len(),
+        });
+    }
 
     for i in 0..count {
         let offset: usize = (2 + i * 8).into();
@@ -2499,6 +2515,42 @@ fn parse_pictures(stream: &[u8]) -> Result<Vec<(String, Vec<u8>)>, XlsError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_xls_merge_cells_truncated_records() {
+        // Test empty and truncated merge-cell records return an error without
+        // appending partial dimensions. See issue #847.
+        let truncated: &[&[u8]] = &[
+            &[],
+            &[1, 0],
+            &[1, 0, 0, 0, 1, 0, 2, 0, 3], // one byte short of a full row
+        ];
+
+        for record in truncated {
+            let mut merge_cells = Vec::new();
+            assert!(
+                parse_merge_cells(record, &mut merge_cells).is_err(),
+                "truncated merge-cell record should return an error"
+            );
+            assert!(
+                merge_cells.is_empty(),
+                "a truncated record should not append partial dimensions"
+            );
+        }
+    }
+
+    #[test]
+    fn test_xls_merge_cells_valid_record() {
+        // Test that a well-formed merge-cell record preserves its bounds.
+        let record = [1, 0, 0, 0, 1, 0, 2, 0, 3, 0];
+        let mut merge_cells = Vec::new();
+
+        parse_merge_cells(&record, &mut merge_cells).unwrap();
+
+        assert_eq!(merge_cells.len(), 1);
+        assert_eq!(merge_cells[0].start, (0, 2));
+        assert_eq!(merge_cells[0].end, (1, 3));
+    }
 
     #[test]
     fn test_parse_string() {
