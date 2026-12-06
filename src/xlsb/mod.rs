@@ -24,12 +24,13 @@ use zip::result::ZipError;
 use crate::attrs::{decode_attr, RawAttributes};
 use crate::datatype::DataRef;
 use crate::formats::{builtin_format_by_code, detect_custom_number_format, CellFormat};
+use crate::utils::{
+    check_token_len, push_cell_ref, quote_external_sheet_name, quote_sheet_name, read_f64,
+    read_i32, read_u16, read_u32, read_usize, zip_entry_by_name, TokenLenError, ZipPathCache,
+    COLUMN_MASK, COL_RELATIVE, ROW_RELATIVE,
+};
 #[cfg(feature = "picture")]
 use crate::utils::{picture_extension, zip_entry_by_index};
-use crate::utils::{
-    push_cell_ref, quote_external_sheet_name, quote_sheet_name, read_f64, read_i32, read_u16,
-    read_u32, read_usize, zip_entry_by_name, ZipPathCache, COLUMN_MASK, COL_RELATIVE, ROW_RELATIVE,
-};
 use crate::vba::VbaProject;
 use crate::xlsx::{read_app_properties, read_core_properties, read_custom_properties};
 use crate::{
@@ -159,6 +160,16 @@ impl From<crate::CellLimitExceeded> for XlsbError {
         XlsbError::CellLimitExceeded {
             requested: e.requested,
             max: e.max,
+        }
+    }
+}
+
+impl From<TokenLenError> for XlsbError {
+    fn from(e: TokenLenError) -> Self {
+        XlsbError::Len {
+            typ: e.typ,
+            expected: e.expected,
+            found: e.found,
         }
     }
 }
@@ -1154,18 +1165,6 @@ fn read_area_n(rgce: &[u8], anchor: (u32, u32)) -> Result<(CellRef, CellRef), Xl
     let first = [rgce[0], rgce[1], rgce[2], rgce[3], rgce[8], rgce[9]];
     let second = [rgce[4], rgce[5], rgce[6], rgce[7], rgce[10], rgce[11]];
     Ok((read_ref_n(&first, anchor)?, read_ref_n(&second, anchor)?))
-}
-
-/// Check that a formula token has at least `len` bytes left for its operand.
-fn check_token_len(typ: &'static str, rgce: &[u8], len: usize) -> Result<(), XlsbError> {
-    if rgce.len() < len {
-        return Err(XlsbError::Len {
-            typ,
-            expected: len,
-            found: rgce.len(),
-        });
-    }
-    Ok(())
 }
 
 /// The sheet name that the `ixti` of a 3D reference token points at.
