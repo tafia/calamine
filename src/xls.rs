@@ -18,8 +18,8 @@ use crate::formats::{
 #[cfg(feature = "picture")]
 use crate::utils::read_usize;
 use crate::utils::{
-    push_cell_ref, push_column, quote_sheet_name, read_f64, read_i16, read_i32, read_u16, read_u32,
-    SharedFormulaIndex, COL_RELATIVE, ROW_RELATIVE,
+    check_token_len, push_cell_ref, push_column, quote_sheet_name, read_f64, read_i16, read_i32,
+    read_u16, read_u32, SharedFormulaIndex, TokenLenError, COL_RELATIVE, ROW_RELATIVE,
 };
 use crate::vba::VbaProject;
 use crate::{
@@ -120,6 +120,16 @@ impl From<crate::CellLimitExceeded> for XlsError {
         XlsError::CellLimitExceeded {
             requested: e.requested,
             max: e.max,
+        }
+    }
+}
+
+impl From<TokenLenError> for XlsError {
+    fn from(e: TokenLenError) -> Self {
+        XlsError::Len {
+            typ: e.typ,
+            expected: e.expected,
+            found: e.found,
         }
     }
 }
@@ -1875,18 +1885,6 @@ fn check_name_token_len(rgce: &[u8], len: usize) -> Result<(), XlsError> {
     Ok(())
 }
 
-/// Check that a formula token has at least `len` bytes left for its operand.
-fn check_token_len(typ: &'static str, rgce: &[u8], len: usize) -> Result<(), XlsError> {
-    if rgce.len() < len {
-        return Err(XlsError::Len {
-            typ,
-            expected: len,
-            found: rgce.len(),
-        });
-    }
-    Ok(())
-}
-
 /// Formula parsing
 ///
 /// `CellParsedFormula` [MS-XLS 2.5.198.3]
@@ -1956,7 +1954,7 @@ fn parse_formula(
                 rgce = &rgce[10..];
             }
             0x3c | 0x5c | 0x7c => {
-                // PtfRefErr3d
+                // PtgRefErr3d
                 check_token_len("PtgRefErr3d", rgce, 6)?;
                 let ixti = read_u16(&rgce[0..2]);
                 stack.push(formula.len());
@@ -2069,7 +2067,7 @@ fn parse_formula(
                 }
             }
             0x18 => {
-                check_token_len("PtgName", rgce, 5)?;
+                check_token_len("PtgExtended", rgce, 5)?;
                 rgce = &rgce[5..];
             }
             0x19 => {
@@ -2096,8 +2094,8 @@ fn parse_formula(
                         write!(&mut formula, "SUM({e})").unwrap();
                     }
                     0x40 | 0x41 => {
-                        // PtfAttrSpace
-                        check_token_len("PtfAttrSpace", rgce, 2)?;
+                        // PtgAttrSpace
+                        check_token_len("PtgAttrSpace", rgce, 2)?;
                         let e = *stack.last().ok_or(XlsError::StackLen)?;
                         let space = match rgce[0] {
                             0x00 | 0x02 | 0x04 | 0x06 => ' ',
@@ -2160,9 +2158,9 @@ fn parse_formula(
             }
             0x20 | 0x40 | 0x60 => {
                 // PtgArray: ignore
+                check_token_len("PtgArray", rgce, 7)?;
                 stack.push(formula.len());
                 formula.push_str("{PtgArray}");
-                check_token_len("PtgArray", rgce, 7)?;
                 rgce = &rgce[7..];
             }
             0x21 | 0x22 | 0x41 | 0x42 | 0x61 | 0x62 => {
@@ -2247,8 +2245,8 @@ fn parse_formula(
                 rgce = &rgce[len..];
             }
             0x24 | 0x44 | 0x64 => {
-                stack.push(formula.len());
                 check_token_len("PtgRef", rgce, if is_pre_biff8 { 3 } else { 4 })?;
+                stack.push(formula.len());
                 if is_pre_biff8 {
                     // BIFF2-5 PtgRef: rw(2 bytes, 14-bit row + 2 rel flags) + col(1 byte)
                     let rw_raw = read_u16(rgce);
@@ -2273,8 +2271,8 @@ fn parse_formula(
                 }
             }
             0x25 | 0x45 | 0x65 => {
-                stack.push(formula.len());
                 check_token_len("PtgArea", rgce, if is_pre_biff8 { 6 } else { 8 })?;
+                stack.push(formula.len());
                 if is_pre_biff8 {
                     // BIFF2-5 PtgArea: rwFirst(2) + rwLast(2) + colFirst(1) + colLast(1) = 6 bytes
                     let row_first = (read_u16(&rgce[0..2]) & 0x3FFF) as u32 + 1;
@@ -2303,22 +2301,22 @@ fn parse_formula(
                 }
             }
             0x2A | 0x4A | 0x6A => {
+                check_token_len("PtgRefErr", rgce, if is_pre_biff8 { 3 } else { 4 })?;
                 stack.push(formula.len());
                 formula.push_str("#REF!");
-                check_token_len("PtgRefErr", rgce, if is_pre_biff8 { 3 } else { 4 })?;
                 rgce = &rgce[if is_pre_biff8 { 3 } else { 4 }..];
             }
             0x2B | 0x4B | 0x6B => {
+                check_token_len("PtgAreaErr", rgce, if is_pre_biff8 { 6 } else { 8 })?;
                 stack.push(formula.len());
                 formula.push_str("#REF!");
-                check_token_len("PtgAreaErr", rgce, if is_pre_biff8 { 6 } else { 8 })?;
                 rgce = &rgce[if is_pre_biff8 { 6 } else { 8 }..];
             }
             0x39 | 0x59 => {
-                // PfgNameX
+                // PtgNameX
+                check_token_len("PtgNameX", rgce, 6)?;
                 stack.push(formula.len());
                 formula.push_str("[PtgNameX]");
-                check_token_len("PtgNameX", rgce, 6)?;
                 rgce = &rgce[6..];
             }
             _ => {
@@ -2586,37 +2584,32 @@ mod tests {
         let enc = XlsEncoding::from_codepage(1252).unwrap();
         // Each stream ends in the middle of a token's operand.
         let streams: &[&[u8]] = &[
-            &[0x3a],                // PtgRef3d with no operand
-            &[0x3a, 0, 0],          // PtgRef3d, ixti only
-            &[0x3b, 0, 0, 0, 0, 0], // PtgArea3d cut short
-            &[0x3c, 0],             // PtgRefErr3d cut short
-            &[0x3d, 0, 0, 0],       // PtgAreaErr3d cut short
-            &[0x18, 0, 0],          // PtgName cut short
-            &[0x19],                // PtgAttr with no etpg
-            &[0x19, 0x04, 1],       // PtgAttrChoose with truncated count
-            &[0x19, 0x40],          // PtgAttrSpace with no operand
-            &[0x1C],                // PtgErr with no operand
-            &[0x1D],                // PtgBool with no operand
-            &[0x1E, 0],             // PtgInt cut short
-            &[0x1F, 0, 0, 0],       // PtgNum cut short
-            &[0x20, 0, 0, 0],       // PtgArray cut short
-            &[0x22, 1, 0],          // PtgFuncVar cut short
-            &[0x21, 0],             // PtgFunc cut short
-            &[0x23, 0, 0],          // PtgName cut short
-            &[0x24, 0, 0],          // PtgRef cut short
-            &[0x25, 0, 0, 0, 0, 0], // PtgArea cut short
-            &[0x2A, 0, 0],          // PtgRefErr cut short
-            &[0x2B, 0, 0, 0],       // PtgAreaErr cut short
-            &[0x39, 0, 0],          // PtgNameX cut short
+            &[0x3a],                // PtgRef3d with no operand.
+            &[0x3a, 0, 0],          // PtgRef3d, ixti only.
+            &[0x3b, 0, 0, 0, 0, 0], // PtgArea3d cut short.
+            &[0x3c, 0],             // PtgRefErr3d cut short.
+            &[0x3d, 0, 0, 0],       // PtgAreaErr3d cut short.
+            &[0x18, 0, 0],          // PtgExtended cut short.
+            &[0x19],                // PtgAttr with no etpg.
+            &[0x19, 0x04, 1],       // PtgAttrChoose with truncated count.
+            &[0x19, 0x40],          // PtgAttrSpace with no operand.
+            &[0x1C],                // PtgErr with no operand.
+            &[0x1D],                // PtgBool with no operand.
+            &[0x1E, 0],             // PtgInt cut short.
+            &[0x1F, 0, 0, 0],       // PtgNum cut short.
+            &[0x20, 0, 0, 0],       // PtgArray cut short.
+            &[0x22, 1, 0],          // PtgFuncVar cut short.
+            &[0x21, 0],             // PtgFunc cut short.
+            &[0x23, 0, 0],          // PtgName cut short.
+            &[0x24, 0, 0],          // PtgRef cut short.
+            &[0x25, 0, 0, 0, 0, 0], // PtgArea cut short.
+            &[0x2A, 0, 0],          // PtgRefErr cut short.
+            &[0x2B, 0, 0, 0],       // PtgAreaErr cut short.
+            &[0x39, 0, 0],          // PtgNameX cut short.
         ];
         for tokens in streams {
             let rgce = cell_formula(tokens);
-            let result = std::panic::catch_unwind(|| {
-                parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0))
-            });
-            let Ok(result) = result else {
-                panic!("tokens {tokens:02x?} panicked");
-            };
+            let result = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0));
             assert!(result.is_err(), "tokens {tokens:02x?} should error");
         }
     }

@@ -76,6 +76,36 @@ pub(crate) const COL_RELATIVE: u16 = 0x4000;
 /// The bits of a cell reference's column field that hold the column.
 pub(crate) const COLUMN_MASK: u16 = 0x3FFF;
 
+/// The error for a formula token that has fewer operand bytes than its format
+/// requires. The `xls` and `xlsb` error types convert from it.
+#[derive(Debug)]
+pub(crate) struct TokenLenError {
+    /// The name of the token, such as `PtgRefN`.
+    pub(crate) typ: &'static str,
+
+    /// The number of bytes needed.
+    pub(crate) expected: usize,
+
+    /// The number of bytes available.
+    pub(crate) found: usize,
+}
+
+/// Check that a formula token has at least `len` bytes left for its operand.
+pub(crate) fn check_token_len(
+    typ: &'static str,
+    rgce: &[u8],
+    len: usize,
+) -> Result<(), TokenLenError> {
+    if rgce.len() < len {
+        return Err(TokenLenError {
+            typ,
+            expected: len,
+            found: rgce.len(),
+        });
+    }
+    Ok(())
+}
+
 /// Push a cell reference such as `$A1` to a formula.
 ///
 /// `row` is zero-based. `col` is a column field: a 14-bit column followed by
