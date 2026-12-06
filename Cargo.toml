@@ -15,7 +15,7 @@ rust-version = "1.89" # For uuid, via cfb
 
 [dependencies]
 log = "0.4"
-cfb = "0.16"
+cfb = "0.17"
 serde = "1.0"
 codepage = "0.1"
 atoi_simd = "0.18"
