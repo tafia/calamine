@@ -6336,6 +6336,21 @@ fn test_all_range_new_end_column_before_start() {
     let _ = Range::<Data>::new((0, 5), (3, 1));
 }
 
+#[cfg(feature = "parallel")]
+#[test]
+fn test_xlsx_worksheets_parallel_matches_sequential() {
+    // Test that the parallel worksheet reader returns the same ranges in the
+    // same order as the sequential one.
+    let mut xlsx: Xlsx<_> = open_workbook(test_path("any_sheets.xlsx")).unwrap();
+    let sequential = xlsx.worksheets();
+    let parallel = xlsx.worksheets_parallel();
+    assert_eq!(sequential.len(), parallel.len());
+    for ((name_a, range_a), (name_b, range_b)) in sequential.iter().zip(parallel.iter()) {
+        assert_eq!(name_a, name_b);
+        assert_eq!(range_a, range_b);
+    }
+}
+
 // Where possible try to avoid adding tests to the end of the file since that it
 // is likely to cause merge conflicts with upstream changes. If your test is
 // related to a similar test above then place it near that test. If the test is
