@@ -6181,6 +6181,36 @@ fn test_all_from_sparse_cell_limit() {
 }
 
 #[test]
+fn test_xls_max_cells() {
+    // Test that XlsOptions::max_cells limits the cells in the worksheet and
+    // formula ranges of all the sheets, not of each sheet. See issue #816.
+    use calamine::{XlsOptions, MAX_CELLS};
+
+    assert_eq!(XlsOptions::default().max_cells, MAX_CELLS);
+
+    // The ranges of issues.xls hold 23 cells in all, and at most 8 in one sheet.
+    let file = BufReader::new(File::open(test_path("issues.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_cells = 22;
+    let result = Xls::new_with_options(file, options);
+
+    assert!(matches!(
+        result,
+        Err(XlsError::CellLimitExceeded {
+            requested: 23,
+            max: 22
+        })
+    ));
+
+    let file = BufReader::new(File::open(test_path("issues.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_cells = 23;
+    let result = Xls::new_with_options(file, options);
+
+    assert!(result.is_ok());
+}
+
+#[test]
 fn test_xlsx_newer_error_values() {
     // Test that newer Excel error values stored as cached text are read from
     // an xlsx file. See issue #754.
