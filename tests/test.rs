@@ -5862,6 +5862,22 @@ fn test_xlsb_truncated_name_record() {
 }
 
 #[test]
+fn test_xlsb_nested_formula_depth() {
+    // Test that a defined name whose formula nests PtgMemFunc subexpressions
+    // as deeply as the format allows returns an error instead of overflowing
+    // the stack. See issue #847.
+    let path = test_path("nested_formula_depth.xlsb");
+
+    assert!(
+        matches!(
+            open_workbook::<Xlsb<_>, _>(path),
+            Err(calamine::XlsbError::FormulaDepth(64))
+        ),
+        "Expected XlsbError::FormulaDepth"
+    );
+}
+
+#[test]
 fn test_xlsb_unknown_record_before_names() {
     // Test that the body of an unsupported record is skipped and not read as the
     // next record. See issue #760.
