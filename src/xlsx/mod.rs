@@ -312,8 +312,6 @@ pub struct Xlsx<RS> {
     /// Pictures
     #[cfg(feature = "picture")]
     pictures: Option<Vec<Picture>>,
-    /// Merged Regions: Name, Sheet, Merged Dimensions
-    merged_regions: Option<Vec<(String, String, Dimensions)>>,
     /// Reader options
     options: XlsxOptions,
     /// Lookup table from a part path to its zip entry.
@@ -1475,41 +1473,6 @@ impl<RS: Read + Seek> Xlsx<RS> {
         }
     }
 
-    // sheets must be added before this is called!!
-    fn read_merged_regions(&mut self) -> Result<(), XlsxError> {
-        let mut regions = Vec::new();
-        for (sheet_name, sheet_path) in &self.sheets {
-            // we need another mutable borrow of self.zip later so we enclose this borrow within braces
-            {
-                let mut xml = match xml_reader(&mut self.zip, sheet_path, &self.zip_path_cache) {
-                    None => continue,
-                    Some(x) => x?,
-                };
-                let mut buf = Vec::new();
-                loop {
-                    buf.clear();
-                    match xml.read_event_into(&mut buf) {
-                        Ok(Event::Start(e)) if e.local_name().as_ref() == "mergeCell" => {
-                            if let Some(val) = e.raw_attr("ref")? {
-                                let dimension = get_dimension(val)?;
-                                regions.push((
-                                    sheet_name.to_string(),
-                                    sheet_path.to_string(),
-                                    dimension,
-                                ));
-                            }
-                        }
-                        Ok(Event::Eof) => break,
-                        Err(e) => return Err(XlsxError::Xml(e)),
-                        _ => (),
-                    }
-                }
-            }
-        }
-        self.merged_regions = Some(regions);
-        Ok(())
-    }
-
     #[inline]
     fn get_table_meta(&self, table_name: &str) -> Result<TableMetadata, XlsxError> {
         let match_table_meta = self
@@ -1542,193 +1505,6 @@ impl<RS: Read + Seek> Xlsx<RS> {
             columns,
             dimensions,
         })
-    }
-
-    /// Load the merged regions in the workbook.
-    ///
-    /// A merged region in Excel is a range of cells that have been merged to
-    /// act as a single cell. It is often used to create headers or titles that
-    /// span multiple columns or rows.
-    ///
-    /// This method must be called before accessing the merged regions using the
-    /// methods:
-    ///
-    /// - [`Xlsx::merged_regions()`].
-    /// - [`Xlsx::merged_regions_by_sheet()`].
-    ///
-    /// These methods are explained below.
-    ///
-    /// # Errors
-    ///
-    /// - [`XlsxError::Xml`].
-    ///
-    #[doc(hidden)]
-    #[deprecated(
-        since = "0.36.0",
-        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
-    )]
-    pub fn load_merged_regions(&mut self) -> Result<(), XlsxError> {
-        if self.merged_regions.is_none() {
-            self.read_merged_regions()
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Get the merged regions for all the worksheets in a workbook.
-    ///
-    /// The function returns a ref to a vector of tuples containing the sheet
-    /// name, the sheet path, and the [`Dimensions`] of the merged region. The
-    /// middle element of the tuple can generally be ignored.
-    ///
-    /// The [`Xlsx::load_merged_regions()`] method must be called before calling
-    /// this method.
-    ///
-    /// # Examples
-    ///
-    /// An example of getting all the merged regions in an Excel workbook.
-    ///
-    /// ```
-    /// use calamine::{open_workbook, Error, Xlsx};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///     let path = "tests/merged_range.xlsx";
-    ///
-    ///     // Open the workbook.
-    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
-    ///
-    ///     // Load the merged regions in the workbook.
-    ///     workbook.load_merged_regions()?;
-    ///
-    ///     // Get all the merged regions in the workbook.
-    ///     let merged_regions = workbook.merged_regions();
-    ///
-    ///     // Print the sheet name and dimensions of each merged region.
-    ///     for (sheet_name, _, dimensions) in merged_regions {
-    ///         println!("{sheet_name}: {dimensions:?}");
-    ///     }
-    ///
-    ///     Ok(())
-    /// }
-    ///
-    /// ```
-    ///
-    /// Output:
-    ///
-    /// ```text
-    /// Sheet1: Dimensions { start: (0, 7), end: (1, 7) }
-    /// Sheet1: Dimensions { start: (0, 0), end: (1, 0) }
-    /// Sheet1: Dimensions { start: (0, 1), end: (1, 1) }
-    /// Sheet1: Dimensions { start: (0, 2), end: (1, 3) }
-    /// Sheet1: Dimensions { start: (2, 2), end: (2, 3) }
-    /// Sheet1: Dimensions { start: (3, 2), end: (3, 3) }
-    /// Sheet1: Dimensions { start: (0, 4), end: (1, 4) }
-    /// Sheet1: Dimensions { start: (0, 5), end: (1, 5) }
-    /// Sheet1: Dimensions { start: (0, 6), end: (1, 6) }
-    /// Sheet2: Dimensions { start: (0, 0), end: (3, 0) }
-    /// Sheet2: Dimensions { start: (2, 2), end: (3, 3) }
-    /// Sheet2: Dimensions { start: (0, 5), end: (3, 7) }
-    /// Sheet2: Dimensions { start: (0, 1), end: (1, 1) }
-    /// Sheet2: Dimensions { start: (0, 2), end: (1, 3) }
-    /// Sheet2: Dimensions { start: (0, 4), end: (1, 4) }
-    /// ```
-    ///
-    #[doc(hidden)]
-    #[deprecated(
-        since = "0.36.0",
-        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
-    )]
-    pub fn merged_regions(&self) -> &Vec<(String, String, Dimensions)> {
-        self.merged_regions
-            .as_ref()
-            .expect("Merged Regions must be loaded before the are referenced")
-    }
-
-    /// Get the merged regions in a workbook by the sheet name.
-    ///
-    /// The function returns a vector of tuples containing the sheet name, the
-    /// sheet path, and the [`Dimensions`] of the merged region. The first two
-    /// elements of the tuple can generally be ignored.
-    ///
-    /// The [`Xlsx::load_merged_regions()`] method must be called before calling
-    /// this method.
-    ///
-    /// # Parameters
-    ///
-    /// - `sheet_name`: The name of the worksheet to get the merged regions from.
-    ///
-    /// # Examples
-    ///
-    /// An example of getting the merged regions in an Excel workbook, by individual
-    /// worksheet.
-    ///
-    /// ```
-    /// use calamine::{open_workbook, Error, Reader, Xlsx};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///     let path = "tests/merged_range.xlsx";
-    ///
-    ///     // Open the workbook.
-    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
-    ///
-    ///     // Get the names of all the sheets in the workbook.
-    ///     let sheet_names = workbook.sheet_names();
-    ///
-    ///     // Load the merged regions in the workbook.
-    ///     workbook.load_merged_regions()?;
-    ///
-    ///     for sheet_name in &sheet_names {
-    ///         println!("{sheet_name}: ");
-    ///
-    ///         // Get the merged regions in the current sheet.
-    ///         let merged_regions = workbook.merged_regions_by_sheet(sheet_name);
-    ///
-    ///         for (_, _, dimensions) in &merged_regions {
-    ///             // Print the dimensions of each merged region.
-    ///             println!("    {dimensions:?}");
-    ///         }
-    ///     }
-    ///
-    ///     Ok(())
-    /// }
-    ///
-    /// ```
-    ///
-    /// Output:
-    ///
-    ///
-    /// ```text
-    /// Sheet1:
-    ///     Dimensions { start: (0, 7), end: (1, 7) }
-    ///     Dimensions { start: (0, 0), end: (1, 0) }
-    ///     Dimensions { start: (0, 1), end: (1, 1) }
-    ///     Dimensions { start: (0, 2), end: (1, 3) }
-    ///     Dimensions { start: (2, 2), end: (2, 3) }
-    ///     Dimensions { start: (3, 2), end: (3, 3) }
-    ///     Dimensions { start: (0, 4), end: (1, 4) }
-    ///     Dimensions { start: (0, 5), end: (1, 5) }
-    ///     Dimensions { start: (0, 6), end: (1, 6) }
-    /// Sheet2:
-    ///     Dimensions { start: (0, 0), end: (3, 0) }
-    ///     Dimensions { start: (2, 2), end: (3, 3) }
-    ///     Dimensions { start: (0, 5), end: (3, 7) }
-    ///     Dimensions { start: (0, 1), end: (1, 1) }
-    ///     Dimensions { start: (0, 2), end: (1, 3) }
-    ///     Dimensions { start: (0, 4), end: (1, 4) }
-    /// ```
-    ///
-    #[doc(hidden)]
-    #[deprecated(
-        since = "0.36.0",
-        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
-    )]
-    pub fn merged_regions_by_sheet(&self, name: &str) -> Vec<(&String, &String, &Dimensions)> {
-        #[allow(deprecated)]
-        self.merged_regions()
-            .iter()
-            .filter(|s| s.0 == name)
-            .map(|(name, sheet, region)| (name, sheet, region))
-            .collect()
     }
 
     /// Load the worksheet tables from the XLSX file.
@@ -2028,198 +1804,6 @@ impl<RS: Read + Seek> Xlsx<RS> {
             columns,
             data: tbl_rng,
         })
-    }
-
-    /// Get the merged cells/regions in a workbook by the sheet name.
-    ///
-    /// Merged cells in Excel are a range of cells that have been merged to act
-    /// as a single cell. It is often used to create headers or titles that span
-    /// multiple columns or rows.
-    ///
-    /// The function returns a vector of [`Dimensions`] of the merged region.
-    /// This is wrapped in a [`Result`] and an [`Option`].
-    ///
-    /// # Parameters
-    ///
-    /// - `sheet_name`: The name of the worksheet to get the merged regions
-    ///   from.
-    ///
-    /// # Errors
-    ///
-    /// - [`XlsxError::Xml`].
-    ///
-    /// # Examples
-    ///
-    /// An example of getting the merged regions/cells in an Excel workbook, by
-    /// individual worksheet.
-    ///
-    /// ```
-    /// use calamine::{open_workbook, Error, Reader, Xlsx};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///     let path = "tests/merged_range.xlsx";
-    ///
-    ///     // Open the workbook.
-    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
-    ///
-    ///     // Get the names of all the sheets in the workbook.
-    ///     let sheet_names = workbook.sheet_names();
-    ///
-    ///     for sheet_name in &sheet_names {
-    ///         println!("{sheet_name}: ");
-    ///
-    ///         // Get the merged cells in the current sheet.
-    ///         let merge_cells = workbook.worksheet_merge_cells(sheet_name);
-    ///
-    ///         if let Some(dimensions) = merge_cells {
-    ///             let dimensions = dimensions?;
-    ///
-    ///             // Print the dimensions of each merged region.
-    ///             for dimension in &dimensions {
-    ///                 println!("    {dimension:?}");
-    ///             }
-    ///         }
-    ///     }
-    ///
-    ///     Ok(())
-    /// }
-    ///
-    /// ```
-    ///
-    /// Output:
-    ///
-    /// ```text
-    /// Sheet1:
-    ///     Dimensions { start: (0, 7), end: (1, 7) }
-    ///     Dimensions { start: (0, 0), end: (1, 0) }
-    ///     Dimensions { start: (0, 1), end: (1, 1) }
-    ///     Dimensions { start: (0, 2), end: (1, 3) }
-    ///     Dimensions { start: (2, 2), end: (2, 3) }
-    ///     Dimensions { start: (3, 2), end: (3, 3) }
-    ///     Dimensions { start: (0, 4), end: (1, 4) }
-    ///     Dimensions { start: (0, 5), end: (1, 5) }
-    ///     Dimensions { start: (0, 6), end: (1, 6) }
-    /// Sheet2:
-    ///     Dimensions { start: (0, 0), end: (3, 0) }
-    ///     Dimensions { start: (2, 2), end: (3, 3) }
-    ///     Dimensions { start: (0, 5), end: (3, 7) }
-    ///     Dimensions { start: (0, 1), end: (1, 1) }
-    ///     Dimensions { start: (0, 2), end: (1, 3) }
-    ///     Dimensions { start: (0, 4), end: (1, 4) }
-    /// ```
-    ///
-    #[doc(hidden)]
-    #[deprecated(since = "0.36.0", note = "use `merge_cells_by_sheet_name()` instead")]
-    pub fn worksheet_merge_cells(
-        &mut self,
-        name: &str,
-    ) -> Option<Result<Vec<Dimensions>, XlsxError>> {
-        let (_, path) = self.sheets.iter().find(|(n, _)| n == name)?;
-        let xml = xml_reader(&mut self.zip, path, &self.zip_path_cache);
-
-        xml.map(|xml| {
-            let mut xml = xml?;
-            let mut merge_cells = Vec::new();
-            let mut buffer = Vec::new();
-
-            loop {
-                buffer.clear();
-
-                match xml.read_event_into(&mut buffer) {
-                    Ok(Event::Start(event)) if event.local_name().as_ref() == "mergeCells" => {
-                        if let Ok(cells) = read_merge_cells(&mut xml) {
-                            merge_cells = cells;
-                        }
-
-                        break;
-                    }
-                    Ok(Event::Eof) => break,
-                    Err(e) => return Err(XlsxError::Xml(e)),
-                    _ => (),
-                }
-            }
-
-            Ok(merge_cells)
-        })
-    }
-
-    /// Get the merged cells/regions in a workbook by the sheet index.
-    ///
-    /// Merged cells in Excel are a range of cells that have been merged to act
-    /// as a single cell. It is often used to create headers or titles that span
-    /// multiple columns or rows.
-    ///
-    /// The function returns a vector of [`Dimensions`] of the merged region.
-    /// This is wrapped in a [`Result`] and an [`Option`].
-    ///
-    /// # Parameters
-    ///
-    /// - `sheet_index`: The zero index of the worksheet to get the merged
-    ///   regions from.
-    ///
-    /// # Errors
-    ///
-    /// - [`XlsxError::Xml`].
-    ///
-    /// # Examples
-    ///
-    /// An example of getting the merged regions/cells in an Excel workbook, by
-    /// worksheet index.
-    ///
-    /// ```
-    /// use calamine::{open_workbook, Error, Xlsx};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///     let path = "tests/merged_range.xlsx";
-    ///
-    ///     // Open the workbook.
-    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
-    ///
-    ///     // Get the merged cells in the first worksheet.
-    ///     let merge_cells = workbook.worksheet_merge_cells_at(0);
-    ///
-    ///     if let Some(dimensions) = merge_cells {
-    ///         let dimensions = dimensions?;
-    ///
-    ///         // Print the dimensions of each merged region.
-    ///         for dimension in &dimensions {
-    ///             println!("{dimension:?}");
-    ///         }
-    ///     }
-    ///
-    ///     Ok(())
-    /// }
-    ///
-    /// ```
-    ///
-    /// Output:
-    ///
-    /// ```text
-    /// Dimensions { start: (0, 7), end: (1, 7) }
-    /// Dimensions { start: (0, 0), end: (1, 0) }
-    /// Dimensions { start: (0, 1), end: (1, 1) }
-    /// Dimensions { start: (0, 2), end: (1, 3) }
-    /// Dimensions { start: (2, 2), end: (2, 3) }
-    /// Dimensions { start: (3, 2), end: (3, 3) }
-    /// Dimensions { start: (0, 4), end: (1, 4) }
-    /// Dimensions { start: (0, 5), end: (1, 5) }
-    /// Dimensions { start: (0, 6), end: (1, 6) }
-    /// ```
-    ///
-    #[doc(hidden)]
-    #[deprecated(since = "0.36.0", note = "use `merge_cells_by_sheet_id()` instead")]
-    pub fn worksheet_merge_cells_at(
-        &mut self,
-        sheet_index: usize,
-    ) -> Option<Result<Vec<Dimensions>, XlsxError>> {
-        let name = self
-            .metadata()
-            .sheets
-            .get(sheet_index)
-            .map(|sheet| sheet.name.clone())?;
-
-        #[allow(deprecated)]
-        self.worksheet_merge_cells(&name)
     }
 
     /// Get the merged cells/regions in a worksheet by sheet name.
@@ -2850,7 +2434,6 @@ impl<RS: Read + Seek> Reader<RS> for Xlsx<RS> {
             workbook_properties: None,
             #[cfg(feature = "picture")]
             pictures: None,
-            merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
         };
@@ -5198,7 +4781,6 @@ mod tests {
             workbook_properties: None,
             #[cfg(feature = "picture")]
             pictures: None,
-            merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
         };
@@ -5251,7 +4833,6 @@ mod tests {
             workbook_properties: None,
             #[cfg(feature = "picture")]
             pictures: None,
-            merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
         };

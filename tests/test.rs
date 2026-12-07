@@ -11,7 +11,6 @@ use calamine::{
     Xls, XlsError, Xlsb, Xlsx, XlsxFormulaMetadata,
 };
 use calamine::{CellErrorType::*, Data};
-use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufReader, Cursor};
 use std::sync::Once;
@@ -1808,200 +1807,6 @@ fn test_xlsm_simple_range() {
 }
 
 #[test]
-#[allow(deprecated)]
-fn test_xlsx_merged_regions() {
-    // Test that merged regions are loaded for all sheets and looked up by sheet
-    // name with the deprecated API.
-    use calamine::Dimensions;
-    use std::string::String;
-    let mut excel: Xlsx<_> = wb("merged_range.xlsx");
-    excel.load_merged_regions().unwrap();
-    assert_eq!(
-        excel
-            .merged_regions()
-            .iter()
-            .map(|(o1, o2, o3)| (o1.to_string(), o2.to_string(), *o3))
-            .collect::<BTreeSet<(String, String, Dimensions)>>(),
-        [
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 0), (1, 0))
-            ), // A1:A2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 1), (1, 1))
-            ), // B1:B2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 2), (1, 3))
-            ), // C1:D2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((2, 2), (2, 3))
-            ), // C3:D3
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((3, 2), (3, 3))
-            ), // C4:D4
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 4), (1, 4))
-            ), // E1:E2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 5), (1, 5))
-            ), // F1:F2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 6), (1, 6))
-            ), // G1:G2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 7), (1, 7))
-            ), // H1:H2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 0), (3, 0))
-            ), // A1:A4
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 1), (1, 1))
-            ), // B1:B2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 2), (1, 3))
-            ), // C1:D2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((2, 2), (3, 3))
-            ), // C3:D4
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 4), (1, 4))
-            ), // E1:E2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 5), (3, 7))
-            ), // F1:H4
-        ]
-        .into_iter()
-        .collect::<BTreeSet<(String, String, Dimensions)>>(),
-    );
-    assert_eq!(
-        excel
-            .merged_regions_by_sheet("Sheet1")
-            .iter()
-            .map(|&(o1, o2, o3)| (o1.to_string(), o2.to_string(), *o3))
-            .collect::<BTreeSet<(String, String, Dimensions)>>(),
-        [
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 0), (1, 0))
-            ), // A1:A2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 1), (1, 1))
-            ), // B1:B2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 2), (1, 3))
-            ), // C1:D2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((2, 2), (2, 3))
-            ), // C3:D3
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((3, 2), (3, 3))
-            ), // C4:D4
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 4), (1, 4))
-            ), // E1:E2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 5), (1, 5))
-            ), // F1:F2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 6), (1, 6))
-            ), // G1:G2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 7), (1, 7))
-            ), // H1:H2
-        ]
-        .into_iter()
-        .collect::<BTreeSet<(String, String, Dimensions)>>(),
-    );
-    assert_eq!(
-        excel
-            .merged_regions_by_sheet("Sheet2")
-            .iter()
-            .map(|&(o1, o2, o3)| (o1.to_string(), o2.to_string(), *o3))
-            .collect::<BTreeSet<(String, String, Dimensions)>>(),
-        [
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 0), (3, 0))
-            ), // A1:A4
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 1), (1, 1))
-            ), // B1:B2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 2), (1, 3))
-            ), // C1:D2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((2, 2), (3, 3))
-            ), // C3:D4
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 4), (1, 4))
-            ), // E1:E2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 5), (3, 7))
-            ), // F1:H4
-        ]
-        .into_iter()
-        .collect::<BTreeSet<(String, String, Dimensions)>>(),
-    );
-}
-
-#[test]
 fn test_xlsx_invalid_relationship_errors() {
     // Test that a corrupted file with an invalid relationship returns an error
     // instead of panicking. See issue #252.
@@ -2105,24 +1910,6 @@ fn test_xls_repeated_reads_are_consistent() -> Result<(), calamine::Error> {
     assert_eq!(&values, &[Some("yyy_name".to_string())]);
 
     Ok(())
-}
-
-#[test]
-#[allow(deprecated)]
-fn test_xlsx_merge_cells() {
-    // Test that merged cells are read from a worksheet with the deprecated API.
-    // See issue #305.
-    let mut excel: Xlsx<_> = wb("merge_cells.xlsx");
-    let merge_cells = excel.worksheet_merge_cells_at(0).unwrap().unwrap();
-
-    assert_eq!(
-        merge_cells,
-        [
-            Dimensions::new((0, 0), (0, 1)),
-            Dimensions::new((1, 0), (3, 0)),
-            Dimensions::new((1, 1), (3, 3))
-        ]
-    );
 }
 
 #[test]
@@ -2239,24 +2026,6 @@ fn test_xlsx_merge_cells_all_sheets_by_name() {
         .collect();
 
     assert_eq!(all.len(), 15); // 9 in Sheet1 + 6 in Sheet2.
-}
-
-#[test]
-#[allow(deprecated)]
-fn test_xls_merge_cells() {
-    // Test that merged cells are read from a worksheet with the deprecated API.
-    // See issue #305.
-    let excel: Xls<_> = wb("merge_cells.xls");
-    let merge_cells = excel.worksheet_merge_cells_at(0).unwrap();
-
-    assert_eq!(
-        merge_cells,
-        [
-            Dimensions::new((0, 0), (0, 1)),
-            Dimensions::new((1, 0), (3, 0)),
-            Dimensions::new((1, 1), (3, 3))
-        ]
-    );
 }
 
 #[test]
