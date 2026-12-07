@@ -197,7 +197,7 @@ impl std::fmt::Display for XlsbError {
             XlsbError::Etpg(t) => write!(f, "Unsupported etpg {t:X}"),
             XlsbError::IfTab(t) => write!(f, "Unsupported iftab {t:X}"),
             XlsbError::BErr(t) => write!(f, "Unsupported BErr {t:X}"),
-            XlsbError::Ptg(t) => write!(f, "Unsupported Ptf {t:X}"),
+            XlsbError::Ptg(t) => write!(f, "Unsupported Ptg {t:X}"),
             XlsbError::CellError(t) => write!(f, "Unsupported Cell Error code {t:X}"),
             XlsbError::Len {
                 typ,

@@ -6,6 +6,95 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.40.0] - 2026-12-07
+
+This release continues the hardening of `calamine` against malformed files,
+with fixes for panics and large allocations in the XLS, XLSB and ODS readers.
+
+### Changed
+
+- ODS error cells, such as `#DIV/0!` or `#N/A`, are now read as
+  `Data::Error` values instead of strings. Error text that isn't recognized,
+  such as an error name in another language, is read as
+  `CellErrorType::Other`. [Issue #355] and [PR #835].
+
+  [Issue #355]: https://github.com/tafia/calamine/issues/355
+  [PR #835]: https://github.com/tafia/calamine/pull/835
+
+- Updated `cfb` from 0.16 to 0.17. This fixes XLS files that failed to open
+  with a malformed FAT or MiniFAT error. [Issue #837] and [PR #853].
+
+  [Issue #837]: https://github.com/tafia/calamine/issues/837
+  [PR #853]: https://github.com/tafia/calamine/pull/853
+
+### Added
+
+- Added `XlsOptions::max_cells` to limit the number of cells read from all
+  the sheets of an XLS workbook. It defaults to `MAX_CELLS`. XLS files are
+  read in full when they are opened, so previously a small file with cells
+  far apart on several sheets could use a large amount of memory.
+  [Issue #816] and [PR #849].
+
+  [Issue #816]: https://github.com/tafia/calamine/issues/816
+  [PR #849]: https://github.com/tafia/calamine/pull/849
+
+- Added an example and README section that show how to stream the cells of
+  an XLSX or XLSB worksheet with `worksheet_cells_reader()`. [PR #834].
+
+  [PR #834]: https://github.com/tafia/calamine/pull/834
+
+### Fixed
+
+- Fixed panics when reading XLS and XLSB files with truncated formula tokens,
+  or with sheet, function or name indexes outside their tables. These now
+  return an error. [Issue #847], [PR #848] and [PR #852].
+
+  [Issue #847]: https://github.com/tafia/calamine/issues/847
+  [PR #848]: https://github.com/tafia/calamine/pull/848
+  [PR #852]: https://github.com/tafia/calamine/pull/852
+
+- Fixed an issue where a large space count in an ODS cell could use all
+  available memory and abort the process. [Issue #847] and [PR #851].
+
+  [PR #851]: https://github.com/tafia/calamine/pull/851
+
+- Fixed XLS strings being read with a NUL after each character when the file
+  declares a single byte code page, such as 1252, instead of UTF-16.
+  [PR #843].
+
+  [PR #843]: https://github.com/tafia/calamine/pull/843
+
+- Fixed XLS and XLSB strings losing a leading byte order mark character.
+  [PR #838].
+
+  [PR #838]: https://github.com/tafia/calamine/pull/838
+
+- Fixed XLSX shared string indexes and numbers that are padded with spaces
+  failing to parse. [PR #845].
+
+  [PR #845]: https://github.com/tafia/calamine/pull/845
+
+- Fixed XLSB cells stored as short cell records being read as empty.
+  [Issue #832] and [PR #833].
+
+  [Issue #832]: https://github.com/tafia/calamine/issues/832
+  [PR #833]: https://github.com/tafia/calamine/pull/833
+
+- Fixed XLSB formula references to a sheet in another workbook being read as
+  a sheet of the current workbook. [PR #783].
+
+  [PR #783]: https://github.com/tafia/calamine/pull/783
+
+- Fixed custom number formats being read as numbers instead of dates when
+  their only date token is the day of the week (`aaa`, `aaaa`), the Buddhist
+  era year (`bb`, `bbbb`), the era year (`e`) or the era name (`g`).
+  [PR #831], [PR #836] and [PR #840].
+
+  [PR #831]: https://github.com/tafia/calamine/pull/831
+  [PR #836]: https://github.com/tafia/calamine/pull/836
+  [PR #840]: https://github.com/tafia/calamine/pull/840
+
+
 ## [0.39.0] - 2026-11-29
 
 This release contains a large number of fixes for panics, hangs and large
