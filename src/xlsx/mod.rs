@@ -4159,9 +4159,7 @@ fn get_pivot_cache_iter<'a, RS: Read + Seek + 'a>(
                     fields.pop();
                 }
                 Ok(Event::Eof) => break,
-                Err(e) => {
-                    panic!("{e}")
-                }
+                Err(e) => return Err(e.into()),
                 Ok(Event::Start(e)) => {
                     if let Some(tag) = item_tag(&e) {
                         if let Some(field) = fields.last_mut() {

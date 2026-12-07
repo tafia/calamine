@@ -4445,6 +4445,16 @@ fn test_xlsx_pivot_table_cache_match() {
 }
 
 #[test]
+fn test_xlsx_pivot_cache_definition_xml_error() {
+    // Test that an XML error in a pivot cache definition is returned instead
+    // of causing a panic.
+    let mut wb: Xlsx<_> = wb("pivot_cache_definition_xml_error.xlsx");
+    let pivot_tables = wb.pivot_tables().unwrap();
+    let result = wb.pivot_table_data(&pivot_tables, "Sheet1", "PivotTable1");
+    assert!(matches!(result, Err(calamine::XlsxError::Xml(_))));
+}
+
+#[test]
 fn test_xls_vba_optional_records() {
     // Test that a VBA project with missing optional records is parsed.
     // See issue #581.
