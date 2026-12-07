@@ -1355,8 +1355,10 @@ fn parse_formula(
                         rgce = &rgce[2..];
                     }
                     0x04 => {
-                        check_token_len("PtgAttrChoose", rgce, 10)?;
-                        rgce = &rgce[10..];
+                        check_token_len("PtgAttrChoose", rgce, 2)?;
+                        let n = read_u16(&rgce[..2]) as usize + 1;
+                        check_token_len("PtgAttrChoose", &rgce[2..], 2 * n)?;
+                        rgce = &rgce[2 + 2 * n..];
                     }
                     0x10 => {
                         check_token_len("PtgAttrSum", rgce, 2)?;
@@ -1808,7 +1810,7 @@ mod tests {
             // PtgAttrSemi.
             (&int1, &[0x19, 0x01, 0x00, 0x00]),
             // PtgAttrChoose.
-            (&int1, &[0x19, 0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (&int1, &[0x19, 0x04, 0x00, 0x00, 0x00, 0x00]),
             // PtgAttrSum.
             (&int1, &[0x19, 0x10, 0x00, 0x00]),
             // PtgErr.

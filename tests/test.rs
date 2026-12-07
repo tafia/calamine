@@ -746,6 +746,23 @@ fn test_xlsb_formula_reference_operators() {
 }
 
 #[test]
+fn test_xlsb_formula_choose() {
+    // Test that xlsb CHOOSE() formulas are read whatever their number of
+    // choices.
+    let mut excel: Xlsb<_> = wb("formula_choose.xlsb");
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    range_eq!(
+        formulas,
+        [
+            ["CHOOSE(1,\"a\")"],
+            ["CHOOSE(2,\"a\",\"b\")"],
+            ["CHOOSE(3,\"a\",\"b\",\"c\")"],
+            ["CHOOSE(4,\"a\",\"b\",\"c\",\"d\")"],
+        ]
+    );
+}
+
+#[test]
 fn test_xlsb_formula() {
     // Test that worksheet formulas are read from every sheet of an xlsb file
     // and that a formula using a defined name is read as written.
