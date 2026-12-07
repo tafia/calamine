@@ -22,9 +22,20 @@ This directory contains some example of Calamine usage.
   either by sheet name or by sheet index.
 - `read_cell_styles.rs`: Reads cell style/formatting information (fonts,
   fills, borders, alignment and number formats) from an XLSX worksheet.
-- `read_picture_data.rs`: Reads pictures and their metadata from an XLSX file.
+- `read_picture_data.rs`: Reads pictures and their metadata from an XLSX file (
+  requires the `picture` feature).
 - `read_properties.rs`: Reads the workbook properties (including custom
   properties) from an XLS, XLSX, XLSB or ODS file.
+- `read_datetime.rs`: Reads date, time, and duration cells from an XLSX file
+  and converts them to chrono types (requires the `chrono` feature).
+- `read_formulas.rs`: Reads the formulas in an XLSX worksheet together with
+  the cached values of the formula cells.
+- `read_pivot_tables.rs`: Reads pivot table metadata and the cached source
+  data of a pivot table from an XLSX file.
+- `read_vba.rs`: Reads the VBA project (references and module source code)
+  from a macro-enabled XLSM file.
+- `read_merged_regions.rs`: Reads the merged cell regions from the worksheets 
+  of an XLSX file.
 
 ### Serialization examples
 

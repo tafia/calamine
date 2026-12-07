@@ -451,7 +451,58 @@ where
     /// If `header_row` is `None`, the first non-empty row will be used as header row
     fn with_header_row(&mut self, header_row: HeaderRow) -> &mut Self;
 
-    /// Gets `VbaProject`
+    /// Gets the VBA project of the workbook, if there is one.
+    ///
+    /// Macro-enabled Excel files can embed a VBA project containing the macro
+    /// modules and the external references they use. This method parses the
+    /// embedded project and returns a [`VbaProject`] that gives access to the
+    /// references via [`VbaProject::get_references()`] and the module source
+    /// code via [`VbaProject::get_module_names()`] and
+    /// [`VbaProject::get_module()`].
+    ///
+    /// Returns `Ok(None)` if the workbook doesn't contain a VBA project. ODS
+    /// files cannot contain one, so the ODS implementation always returns
+    /// `Ok(None)`.
+    ///
+    /// # Errors
+    ///
+    /// A file format specific error if the embedded VBA project exists but
+    /// cannot be read or parsed, for example [`XlsxError::Vba`] for XLSX/XLSM
+    /// files or [`XlsError::Vba`] for XLS files.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/vba.xlsm";
+    ///     
+    ///     // Open the workbook.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     
+    ///     // Extract the VBA project, if any.
+    ///     let Some(vba) = workbook.vba_project()? else {
+    ///         println!("No VBA project in {path}.");
+    ///         return Ok(());
+    ///     };
+    ///
+    ///     // Print the source code of one of the macro modules.
+    ///     println!("{}", vba.get_module("testVBA")?);
+    ///
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// Attribute VB_Name = "testVBA"
+    /// Public Sub test()
+    ///     MsgBox "Hello from vba!"
+    /// End Sub
+    /// ```
+    ///
     fn vba_project(&mut self) -> Result<Option<VbaProject>, Self::Error>;
 
     /// Initialize
@@ -463,8 +514,76 @@ where
     /// Fetch all worksheet data & paths
     fn worksheets(&mut self) -> Vec<(String, Range<Data>)>;
 
-    /// Read worksheet formula in corresponding worksheet path
-    fn worksheet_formula(&mut self, _: &str) -> Result<Range<String>, Self::Error>;
+    /// Get the formulas in a worksheet by name.
+    ///
+    /// The method return a [`Range`] of strings with one string per formula
+    /// cell, as the formula is written in the Excel formula bar but without the
+    /// leading `=`. Cells without a formula are empty strings in the range.
+    /// Shared and array formulas are resolved to a per-cell formula.
+    ///
+    /// The formula string is the unevaluated formula: the result that was
+    /// calculated for the cell when the file was last saved (the "cached"
+    /// value) is available separately through
+    /// [`worksheet_range()`](Reader::worksheet_range).
+    ///
+    /// Note: the cell positions returned by [`Range::used_cells()`] are
+    /// relative to the start of the range; add [`Range::start()`] to get
+    /// absolute cell positions, as shown in the example below.
+    ///
+    /// # Parameters
+    ///
+    /// - `name`: The name of the worksheet.
+    ///
+    /// # Errors
+    ///
+    /// A file-format specific error if no worksheet with the given name
+    /// exists, for example [`XlsxError::WorksheetNotFound`] for XLSX files or
+    /// [`XlsError::WorksheetNotFound`] for XLS files. For XLSX files a sheet
+    /// that is not a worksheet (such as a chartsheet) returns an empty range
+    /// instead of an error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Data, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/formula.issue.xlsx";
+    ///
+    ///     // Open the workbook.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///
+    ///     // Read the formulas of the worksheet, and also the cell values
+    ///     // that were calculated for them when the file was lasted saved.
+    ///     let formulas = workbook.worksheet_formula("Sheet1")?;
+    ///     let values = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     // The positions return by used_cells() are relative to the
+    ///     // start of the range, so add the range start to get absolute
+    ///     // cell positions.
+    ///     let (start_row, start_col) = formulas.start().unwrap_or((0,0));
+    ///
+    ///     // Print the formulas together with their cached values.
+    ///     for (row, col, formula) in formulas.used_cells() {
+    ///         let row = start_row + row as u32;
+    ///         let col = start_col + col as u32;
+    ///         let value = values.get_value((row,col)).unwrap_or(&Data::Empty);
+    ///         println!("({row}, {col}): {formula} = {value}");
+    ///     }
+    /// #    Ok(())
+    /// # }
+    /// #
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ``` text
+    /// (0, 0): C1+E5 = 23
+    /// (12, 6): SUM(1+1) = 2
+    /// (13, 9): IF(OR(Q22="",Q22="United States"),"US","Foreign") = US
+    /// ```
+    ///
+    fn worksheet_formula(&mut self, _name: &str) -> Result<Range<String>, Self::Error>;
 
     /// Get the cell styles for the worksheet with the given name.
     ///
@@ -494,12 +613,96 @@ where
             .collect()
     }
 
-    /// Fetch all sheets metadata
+    /// Get the metadata of all the sheets in the workbook, in workbook order.
+    ///
+    /// This method returns a slice of [`Sheet`] structs with the name, the
+    /// type ([`SheetType`]): worksheet, chartsheet, etc.) and the visibility
+    /// ([`SheetVisible`]: visible, hidden, or "very" hidden) of each sheet.
+    /// Unlike [`sheet_names()`](Reader::sheet_names), which returns the names
+    /// only, this includes hidden sheets and non-worksheet sheets such as
+    /// chartsheets.
+    ///
+    /// The metadata is read when the workbook is opened.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error>{
+    ///    let path = "tests/any_sheets.xlsx";
+    ///
+    ///     // Open the workbook.
+    ///     let workbook: Xlsx<_> = open_workbook(path)?;
+    ///
+    ///     // Print the name, type, and visibility of each sheet.
+    ///     for sheet in workbook.sheets_metadata() {
+    ///         println!(
+    ///             "{:?} type={:?} visibility={:?}",
+    ///             sheet.name, sheet.typ, sheet.visible
+    ///         );
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// "Visible" type=WorkSheet visibility=Visible
+    /// "Hidden" type=WorkSheet visibility=Hidden
+    /// "VeryHidden" type=WorkSheet visibility=VeryHidden
+    /// "Chart" type=ChartSheet visibility=Visible
+    /// ```
+    ///
     fn sheets_metadata(&self) -> &[Sheet] {
         &self.metadata().sheets
     }
 
-    /// Get all defined names (Ranges names etc)
+    /// Get all defined names in the workbook.
+    ///
+    /// Defined names are user-defined labels for cells, cell ranges or
+    /// formulas, often used as named ranges. The method returns a slice of
+    /// `(name, formula)` tuples where `formula` is the string representation
+    /// of the reference the name refers to, in the syntax of the file format
+    /// (for example `"Sheet1!$A$1"` in Excel formats or `"Sheet1.$A$1"` in
+    /// ODS).
+    ///
+    /// The defined names are read when the workbook is opened. Names defined
+    /// in the file but unsupported by the parser may map to a placeholder
+    /// string instead of a reference.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/issues.xlsx";
+    ///
+    ///     // Open the workbook.
+    ///     let workbook: Xlsx<_> = open_workbook(path)?;
+    ///
+    ///     // Get the defined names, sorted to make the order deterministic.
+    ///     let mut defined_names = workbook.defined_names().to_vec();
+    ///     defined_names.sort();
+    ///
+    ///     //Print each defined name and the reference it points to.
+    ///     for (name, formula) in &defined_names {
+    ///         println!("{name} = {formula}");
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// MyBrokenRange = Sheet1!#REF!
+    /// MyDatatypes = datatypes!$A$1:$A$6
+    /// Onerange = Sheet1!$A$1
+    /// ```
+    ///
     fn defined_names(&self) -> &[(String, String)] {
         &self.metadata().names
     }

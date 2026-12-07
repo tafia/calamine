@@ -588,7 +588,46 @@ pub trait DataType {
     /// Try converting data type into a float
     fn as_f64(&self) -> Option<f64>;
 
-    /// Try converting data type into a date
+    /// Try converting the cell value into a [`chrono::NaiveDate`].
+    ///
+    /// Returns the date part o the cell value for Excel serial datetimes
+    /// and for numeric cells (whose value is interpreted as a serial
+    /// datetime). For ISo 8601 string cells, as read from ODS files, it
+    /// parses the string as a datetime or a date. Returns `None` for other
+    /// cell types or if the value can't be converted.
+    ///
+    /// This method is only available when the `chrono` feature is enabled.
+    ///
+    /// # Errors
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, DataType, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/date.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let range = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     // Print out the date.
+    ///     if let Some(cell) = range.get_value((0, 0)) {
+    ///         if let Some(date) = cell.as_date() {
+    ///             println!("{date}");    
+    ///         }
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// 2021-01-01
+    /// ```
+    ///
     #[cfg(feature = "chrono")]
     #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     fn as_date(&self) -> Option<chrono::NaiveDate> {
@@ -603,7 +642,45 @@ pub trait DataType {
         }
     }
 
-    /// Try converting data type into a time
+    /// Try converting the cell value into a [`chrono::NaiveTime`].
+    ///
+    /// Returns the time part of the cell value (the fraction of the day) for
+    /// Excel serial datetimes and for numeric cells (whose value is
+    /// interpreted as a serial datetime). For ISO 8601 string cells, as read
+    /// from ODS files, it parses the string as a datetime, a time or a
+    /// duration. Returns `None` for other cell types or if the value can't
+    /// be converted
+    ///
+    /// This method is only available when the `chrono` feature is enabled.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, DataType, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/date.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let range = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     // Print out the time.
+    ///     if let Some(cell) = range.get_value((0, 0)) {
+    ///         if let Some(time) = cell.as_time() {
+    ///             print!("{time}");
+    ///         }
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// 00:00:00
+    /// ```
+    ///
     #[cfg(feature = "chrono")]
     #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     fn as_time(&self) -> Option<chrono::NaiveTime> {
@@ -621,7 +698,46 @@ pub trait DataType {
         }
     }
 
-    /// Try converting data type into a duration
+    /// Try converting the cell value into a [`chrono::Duration`].
+    ///
+    /// For Excel serial datetime cells the serial value is interpreted as a
+    /// number of days (with the time part as a fraction of a day) and
+    /// converted with millisecond precision, the maximum precision that
+    /// Excel supports. For ISo 8601 duration string cells, as read from ODS
+    /// files, the string is parsed as a duration. Returns `None` for other
+    /// cell types or if the value can't be converted.
+    ///
+    /// This method is only available when the `chrono` feature is enabled.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, DataType, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/date.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let range = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     // Print out the duration.
+    ///     if let Some(cell) = range.get_value((2, 0)) {
+    ///         if let Some(duration) = cell.as_duration() {
+    ///             println!("{} seconds", duration.num_seconds());
+    ///         }
+    ///     }
+    ///
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output
+    ///
+    /// ```text
+    /// 918610
+    /// ```
+    ///
     #[cfg(feature = "chrono")]
     #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     fn as_duration(&self) -> Option<chrono::Duration> {
@@ -642,8 +758,48 @@ pub trait DataType {
         }
     }
 
-    // Try converting data type into a datetime.
+    /// Try converting the cell value into a [`chrono::NaiveDateTime`].
+    ///
+    /// Returns the converted value for Excel serial datetime cells and for
+    /// numeric cells, whose value is interpreted as a 1900-epoch serial
+    /// datetime. For ISo 8601 datetime string cells, as read from ODS files,
+    /// it parses the string as a datetime. Excel doesn't use or encode
+    /// timezone information, so the result is a naive datetime. Returns
+    /// `None` for other cell types or if the value can't be converted.
+    ///
+    /// This method is only available when the `chrono` feature is enabled.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, DataType, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/date.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let range = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     // Print out the datetime.
+    ///     if let Some(cell) = range.get_value((0, 0)) {
+    ///         if let Some(datetime) = cell.as_datetime() {
+    ///             println!("{datetime}");
+    ///         }
+    ///     }
+    ///
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ``` text
+    /// 2021-01-01 00:00:00
+    /// ```
+    ///
     #[cfg(feature = "chrono")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     fn as_datetime(&self) -> Option<chrono::NaiveDateTime> {
         use std::str::FromStr;
 
@@ -698,7 +854,53 @@ pub struct ExcelDateTime {
 }
 
 impl ExcelDateTime {
-    /// Creates a new `ExcelDateTime`
+    /// Creates a new `ExcelDateTime` from an Excel serial value.
+    ///
+    /// Datetimes in Excel are serial dates with days counted from an epoch
+    /// (usually 1900-01-01) and where the time is a percentage/decimal of the
+    /// milliseconds in the day. Both the date and time are stored in the same
+    /// f64 value. For example, 2025/10/1 12:00:00 is stored as 45943.5.
+    ///
+    /// The cell's number format, not the value itself, determines whether the
+    /// serial value represents a datetime or a duration/elapsed time. The file
+    /// readers set `datetime_type` from the number format when they create the
+    /// `ExcelDateTime` values in a worksheet range.
+    ///
+    /// # Parameters
+    ///
+    /// - `value `: the raw Excel serial value of the datetime or duration.
+    /// - `datetime_type`: The [`ExcelDateTimeType`] variant that indicates
+    ///   whether `value` represents a datetime
+    ///   ([`ExcelDateTimeType::DateTime`]) or a duration
+    ///   ([`ExcelDateTimeType::TimeDelta`]).
+    /// - `is_1904`: Whether `value` is relation to the 1904 epoch used by some
+    ///   workbooks , instead of the default 1900 epoch.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{ExcelDateTime, ExcelDateTimeType};
+    /// #
+    /// # fn main() {
+    ///     // The value 44197.0 is the date 2021-01-01 in the 1900 epoch.
+    ///     let excel_datetime = ExcelDateTime::new(
+    ///     44197.0,
+    ///     ExcelDateTimeType::DateTime,
+    ///     false, // Using 1900 epoch instead of 1904.
+    ///     );
+    ///
+    ///     // Convert to standard date/time components.
+    ///     let (year, month, day, _, _, _, _) = excel_datetime.to_ymd_hms_milli();
+    ///
+    ///     println!("serial {} is {year}-{month:02}-{day:02}", excel_datetime.as_f64());
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// serial 44197 is 2021-01-01
+    /// ```
     pub fn new(value: f64, datetime_type: ExcelDateTimeType, is_1904: bool) -> Self {
         ExcelDateTime {
             value,
@@ -709,6 +911,7 @@ impl ExcelDateTime {
 
     // Is used only for converting excel value to chrono.
     #[cfg(feature = "chrono")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     fn from_value_only(value: f64) -> Self {
         ExcelDateTime {
             value,
@@ -716,17 +919,123 @@ impl ExcelDateTime {
         }
     }
 
-    /// True if excel datetime has duration format (`[hh]:mm:ss`, for example)
+    /// Check if the Excel datetime is a duration.
+    ///
+    /// Returns `true` if the cell the value was read from has a duration
+    /// or elapsed time number format such as `[hh]:mm:ss`, that is, if
+    /// its type is [`ExcelDateTimeType::TimeDelta`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Data, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/date.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let range = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     // Print whether each cell is a duration.
+    ///     for (row, col, cell) in range.cells() {
+    ///         if let Data::DateTime(excel_datetime) = cell {
+    ///             println!("({row}, {col}) is_duration() = {}", excel_datetime.is_duration());
+    ///         }
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// (0, 0) is_duration() = false
+    /// (1, 0) is_duration() = false
+    /// (2, 0) is_duration() = true
+    /// ```
+    ///
     pub fn is_duration(&self) -> bool {
         matches!(self.datetime_type, ExcelDateTimeType::TimeDelta)
     }
 
-    /// True if excel datetime has datetime format (not duration)
+    /// Check if the Excel datetime is a date, time or datetime.
+    ///
+    /// Returns `true` if the cell the value was read from has a date, time or
+    /// datetime number format such as `yyyy-mm-dd` (as opposed to a duration
+    /// format), that is, if its type is [`ExcelDateTimeType::DateTime`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Data, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/date.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let range = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     // Print whether each cell is a datetime.
+    ///     for (row, col, cell) in range.cells() {
+    ///         if let Data::DateTime(excel_datetime) = cell {
+    ///             println!("({row}, {col}) is_datetime() = {}", excel_datetime.is_datetime());
+    ///         }
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ``` text
+    /// (0, 0) is_datetime() = true
+    /// (1, 0) is_datetime() = true
+    /// (2, 0) is_datetime() = false
+    /// ```
+    ///
     pub fn is_datetime(&self) -> bool {
         matches!(self.datetime_type, ExcelDateTimeType::DateTime)
     }
 
-    /// Converting data type into a float
+    /// Get the raw Excel serial value.
+    ///
+    /// Datetimes in Excel are serial dates with days counted from an epoch
+    /// (usually 1900-01-01) and where the time is a percentage/decimal of the
+    /// milliseconds in the day. This method returns that underlying f64 serial
+    /// value unchanges, for datetimes and urations alike.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Data, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/date.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let range = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     // Print the serial value of each date/time cell.
+    ///     for (row, col, cell) in range.cells() {
+    ///         if let Data::DateTime(excel_datetime) = cell {
+    ///             println!("({row}, {col}) is a serial value {}", excel_datetime.as_f64());
+    ///         }
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// (0, 0) serial value 44197
+    /// (1, 0) serial value 44198
+    /// (2, 0) serial value 10.6320601851852
+    /// ```
+    ///
     pub fn as_f64(&self) -> f64 {
         self.value
     }
@@ -783,7 +1092,42 @@ impl ExcelDateTime {
         Self::excel_to_standard_datetime(self.value, self.is_1904)
     }
 
-    /// Try converting data type into a duration.
+    /// Try converting the Excel datetime into a [`chrono::Duration`].
+    ///
+    /// The serial value is intercepted as a number of days (with the time part
+    /// as a faraction of a day) and converted to a duration with millisecond
+    /// precision, the maximum precision that Excel supports. The conversion is
+    /// applied to the raw serial value whether the value represents a duration
+    /// or a datetime; it currently always returns `Some`.
+    ///
+    /// This method is only available when the `chrono` feature is enabled.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Data, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/date.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let range = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     if let Some(Data::DateTime(excel_datetime)) = range.get_value((2, 0)) {
+    ///         if let Some(duration) = excel_datetime.as_duration() {
+    ///             println!("{} seconds", duration.num_seconds());
+    ///         }
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output
+    ///
+    /// ```text
+    /// 918610 seconds
+    /// ```
     #[cfg(feature = "chrono")]
     #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     pub fn as_duration(&self) -> Option<chrono::Duration> {
@@ -791,7 +1135,44 @@ impl ExcelDateTime {
         Some(chrono::Duration::milliseconds(ms.round() as i64))
     }
 
-    /// Try converting data type into a datetime.
+    /// Try converting the Excel datetime into a [`chrono::NaiveDateTime`].
+    ///
+    /// The serial value is converted using the epoch stored with the value
+    /// (1900 or 1904) with millisecond precision, the maximum precision that
+    /// Excel supports. Excel doesn't use or encode timezone information, so
+    /// the result is a naive datetime. Returns `None` if the value si too
+    /// large to add to the epoch.
+    ///
+    /// This method is only available when the `chrono` feature is enabled.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Data, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/date.xlsx";
+    ///
+    ///     //Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let range = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     // Print the datetime.
+    ///     if let Some(Data::DateTime(excel_datetime)) = range.get_value((0, 0)) {
+    ///         if let Some(datetime) = excel_datetime.as_datetime() {
+    ///          println!("{datetime}");
+    ///         }
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// 2021-01-01 00:00:00
+    /// ```
+    ///
     #[cfg(feature = "chrono")]
     #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     pub fn as_datetime(&self) -> Option<chrono::NaiveDateTime> {
