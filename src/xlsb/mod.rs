@@ -307,7 +307,8 @@ impl<RS: Read + Seek> Xlsb<RS> {
             match iter.read_type()? {
                 0x0267 => {
                     // BrtBeginFmts
-                    let _len = iter.fill_buffer(&mut buf)?;
+                    let len = iter.fill_buffer(&mut buf)?;
+                    check_record_len("BrtBeginFmts record length", len, 4)?;
                     let len = read_usize(&buf);
 
                     for _ in 0..len {
@@ -320,7 +321,8 @@ impl<RS: Read + Seek> Xlsb<RS> {
                 }
                 0x0269 => {
                     // BrtBeginCellXFs
-                    let _len = iter.fill_buffer(&mut buf)?;
+                    let len = iter.fill_buffer(&mut buf)?;
+                    check_record_len("BrtBeginCellXFs record length", len, 4)?;
                     let len = read_usize(&buf);
                     for _ in 0..len {
                         let _ = iter.next_skip_blocks(0x002F, &[], &mut buf)?; // BrtXF
@@ -359,7 +361,8 @@ impl<RS: Read + Seek> Xlsb<RS> {
             };
         let mut buf = Vec::with_capacity(1024);
 
-        let _ = iter.next_skip_blocks(0x009F, &[], &mut buf)?; // BrtBeginSst
+        let len = iter.next_skip_blocks(0x009F, &[], &mut buf)?; // BrtBeginSst
+        check_record_len("BrtBeginSst record length", len, 8)?;
         let len = read_usize(&buf[4..8]);
 
         // BrtSSTItems
@@ -527,15 +530,18 @@ impl<RS: Read + Seek> Xlsb<RS> {
                 }
                 0x016A => {
                     // BrtExternSheet
-                    let _len = iter.fill_buffer(&mut buf)?;
+                    let len = iter.fill_buffer(&mut buf)?;
+                    check_record_len("BrtExternSheet record length", len, 4)?;
                     let cxti = read_u32(&buf[..4]) as usize;
                     if cxti < 1_000_000 {
                         self.extern_sheets.reserve(cxti);
                     }
                     let sheets = &self.sheets;
                     let supporting_books = &supporting_books;
-                    let extern_sheets = buf[4..]
-                        .chunks(12)
+                    let extern_sheets = buf[4..len]
+                        .as_chunks::<12>()
+                        .0
+                        .iter()
                         .map(|xti| {
                             let book = supporting_books.get(read_u32(&xti[..4]) as usize);
                             match (read_i32(&xti[4..8]), book) {
