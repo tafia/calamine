@@ -213,6 +213,51 @@ where
         Ok(Some(Cell::new((self.row, col), value)))
     }
 
+    /// Read the position and style id of the next cell.
+    ///
+    /// The style id is the cell's `iStyleRef`, an index into the workbook's
+    /// cell formats. Every cell record is returned, including blank cells
+    /// that only have a format.
+    pub(crate) fn next_style_id(&mut self) -> Result<Option<(u32, u32, usize)>, XlsbError> {
+        loop {
+            self.typ = self.iter.read_type()?;
+            let len = self.iter.fill_buffer(&mut self.buf)?;
+            match self.typ {
+                0x0000 => {
+                    // BrtRowHdr
+                    check_record_len("cell record length", len, 4)?;
+                    self.row = read_u32(&self.buf);
+                    self.col = None;
+                    if self.row > 0x0010_0000 {
+                        return Ok(None); // invalid row
+                    }
+                }
+                0x0001..=0x000B => {
+                    // BrtCellBlank to BrtFmlaError, which all start with a
+                    // Cell structure (MS-XLSB 2.5.9): the column and then the
+                    // 24 bit iStyleRef.
+                    check_record_len("cell record length", len, 8)?;
+                    let col = read_u32(&self.buf);
+                    self.col = Some(col);
+                    let style_id = u32::from_le_bytes([self.buf[4], self.buf[5], self.buf[6], 0]);
+                    return Ok(Some((self.row, col, style_id as usize)));
+                }
+                0x000C..=0x0012 => {
+                    // BrtShortBlank to BrtShortIsst have no column: the cell is
+                    // the one after the previous cell in the row, and the
+                    // record starts with the 24 bit iStyleRef.
+                    check_record_len("cell record length", len, 4)?;
+                    let col = self.col.map_or(0, |c| c.saturating_add(1));
+                    self.col = Some(col);
+                    let style_id = u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], 0]);
+                    return Ok(Some((self.row, col, style_id as usize)));
+                }
+                0x0092 => return Ok(None), // BrtEndSheetData
+                _ => (),
+            }
+        }
+    }
+
     /// Read the next formula cell.
     ///
     /// Each call returns the next cell in the worksheet that contains a

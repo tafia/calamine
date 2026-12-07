@@ -997,6 +997,70 @@ fn test_xlsb_short_cell_records() {
 }
 
 #[test]
+fn test_xlsb_number_formats() {
+    // Test that the number formats of xlsb cells are read by worksheet_style()
+    // and match the xlsx file saved by Excel from the same workbook, including
+    // currency, accounting, date and text formats and an empty cell that only
+    // has a format. See issue #781.
+    let mut xlsb: Xlsb<_> = wb("number_formats.xlsb");
+    let mut xlsx: Xlsx<_> = wb("number_formats.xlsx");
+    let xlsb_styles = xlsb.worksheet_style("Sheet1").unwrap();
+    let xlsx_styles = xlsx.worksheet_style("Sheet1").unwrap();
+
+    assert_eq!(xlsb_styles.start(), xlsx_styles.start());
+    assert_eq!(xlsb_styles.end(), xlsx_styles.end());
+    for (row, col, xlsx_style) in xlsx_styles.cells() {
+        let xlsb_style = xlsb_styles.get((row, col)).unwrap();
+        assert_eq!(
+            xlsb_style.number_format, xlsx_style.number_format,
+            "number format of cell ({row}, {col})"
+        );
+    }
+
+    // B7, a custom currency format.
+    let style = xlsb_styles.get((6, 1)).unwrap();
+    let format = style.number_format.as_ref().unwrap();
+    assert_eq!(format.format_code, r"\£#,##0.00");
+    assert_eq!(format.format_id, Some(164));
+
+    // B8, built-in id 8 with a format code in the file.
+    let style = xlsb_styles.get((7, 1)).unwrap();
+    let format = style.number_format.as_ref().unwrap();
+    assert_eq!(
+        format.format_code,
+        r##""$"#,##0.00_);[Red]\("$"#,##0.00\)"##
+    );
+    assert_eq!(format.format_id, Some(8));
+
+    // B10, an accounting format.
+    let style = xlsb_styles.get((9, 1)).unwrap();
+    let format = style.number_format.as_ref().unwrap();
+    assert_eq!(
+        format.format_code,
+        r#"_-\£* #,##0.00_-;\-\£* #,##0.00_-;_-\£* "-"??_-;_-@_-"#
+    );
+    assert_eq!(format.format_id, Some(166));
+
+    // B14, a built-in time format.
+    let style = xlsb_styles.get((13, 1)).unwrap();
+    let format = style.number_format.as_ref().unwrap();
+    assert_eq!(format.format_code, "h:mm:ss");
+    assert_eq!(format.format_id, Some(21));
+
+    // B17, the built-in text format.
+    let style = xlsb_styles.get((16, 1)).unwrap();
+    let format = style.number_format.as_ref().unwrap();
+    assert_eq!(format.format_code, "@");
+    assert_eq!(format.format_id, Some(49));
+
+    // C2, an empty cell with the same format as B7.
+    let style = xlsb_styles.get((1, 2)).unwrap();
+    let format = style.number_format.as_ref().unwrap();
+    assert_eq!(format.format_code, r"\£#,##0.00");
+    assert_eq!(format.format_id, Some(164));
+}
+
+#[test]
 fn test_xls_formula() {
     // Test that worksheet formulas are read from every sheet of an xls file,
     // along with the VBA project references and module names.
