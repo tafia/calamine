@@ -4825,6 +4825,69 @@ fn test_xlsx_hyperlinks_escaped_attributes() {
 }
 
 #[test]
+fn test_xlsx_external_links() {
+    // Test that the external workbooks that formulas refer to are read, with
+    // the cell values and the defined names that were saved from them.
+    let mut excel: Xlsx<_> = wb("external_links.xlsx");
+    let links = excel.external_links().unwrap();
+    assert_eq!(links.len(), 1);
+
+    let link = &links[0];
+    assert_eq!(link.target.as_deref(), Some("source.xlsx"));
+    assert_eq!(link.sheets.len(), 2);
+
+    let inputs = &link.sheets[0];
+    assert_eq!(inputs.name, "Inputs");
+    assert_eq!(inputs.data.start(), Some((1, 1)));
+    range_eq!(
+        inputs.data,
+        [[
+            Float(17.5),
+            String("cached text".to_string()),
+            Bool(true),
+            Error(NA)
+        ]]
+    );
+
+    let notes = &link.sheets[1];
+    assert_eq!(notes.name, "Notes");
+    assert_eq!(notes.data.start(), Some((0, 0)));
+    range_eq!(notes.data, [[String("second sheet".to_string())]]);
+
+    // The second name is local to the second worksheet.
+    let names: Vec<_> = link
+        .defined_names
+        .iter()
+        .map(|name| (name.name.as_str(), name.formula.as_str(), name.scope))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("Threshold", "Inputs!$B$2", None),
+            ("Entry", "Notes!$A$1", Some(1))
+        ]
+    );
+}
+
+#[test]
+fn test_xlsx_external_link_without_saved_values() {
+    // Test that an external workbook with a missing path and without saved
+    // values is read, and that a workbook without external workbooks has no
+    // external links.
+    let mut excel: Xlsx<_> = wb("errors.xlsx");
+    let links = excel.external_links().unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].target.as_deref(), Some("Feuil8"));
+    assert_eq!(links[0].sheets.len(), 1);
+    assert_eq!(links[0].sheets[0].name, "Feuil8");
+    assert!(links[0].sheets[0].data.is_empty());
+    assert!(links[0].defined_names.is_empty());
+
+    let mut excel: Xlsx<_> = wb("issues.xlsx");
+    assert!(excel.external_links().unwrap().is_empty());
+}
+
+#[test]
 fn test_xlsx_whitespace_trim_inline_str() {
     // Test that whitespace in inlineStr cells is trimmed unless
     // xml:space="preserve" is set.

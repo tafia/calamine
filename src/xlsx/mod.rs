@@ -38,6 +38,7 @@ use crate::{
     Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, Range, Reader, ReaderRef, Sheet,
     SheetType, SheetVisible, Table, WorkbookProperties, MAX_CELLS,
 };
+use cells_reader::read_external_value;
 pub use cells_reader::{
     XlsxCellFormula, XlsxCellFormulaMetadataRecord, XlsxCellReader, XlsxFormulaMetadata,
 };
@@ -318,6 +319,9 @@ pub struct Xlsx<RS> {
     options: XlsxOptions,
     /// Lookup table from a part path to its zip entry.
     zip_path_cache: ZipPathCache,
+    /// External link parts, in the order that formulas refer to them, or
+    /// `None` for a reference without a part.
+    external_link_paths: Vec<Option<String>>,
 }
 
 /// Xlsx reader options
@@ -701,6 +705,17 @@ impl<RS: Read + Seek> Xlsx<RS> {
                         visible,
                     });
                     self.sheets.push((name, path));
+                }
+                Ok(Event::Start(e)) if e.local_name().as_ref() == "externalReference" => {
+                    let path = e
+                        .raw_attr_local("id")?
+                        .and_then(|id| relationships.get(id))
+                        .filter(|(_, rel_type)| rel_type.ends_with("/externalLink"))
+                        .map(|(target, _)| match target.strip_prefix('/') {
+                            Some(path) => path.to_string(),
+                            None => format!("{}{target}", self.xl_path),
+                        });
+                    self.external_link_paths.push(path);
                 }
                 Ok(Event::Start(e)) if e.local_name().as_ref() == "workbookPr" => {
                     // Set the 1904 date flag, if present. The attribute is
@@ -2527,6 +2542,53 @@ impl<RS: Read + Seek> Xlsx<RS> {
 
         self.hyperlinks_by_sheet_name(&name)
     }
+
+    /// Get the external workbooks that the formulas in the workbook refer to.
+    ///
+    /// A formula refers to a cell of an external workbook with the position
+    /// of the workbook in the returned vector, starting from 1. For example
+    /// `[1]Sheet1!A1` refers to cell `A1` of worksheet `Sheet1` in the first
+    /// external workbook.
+    ///
+    /// Excel saves the values of the cells and the defined names of the
+    /// external workbook that the formulas refer to. They are read from the
+    /// workbook, and the external workbook isn't opened.
+    ///
+    /// # Errors
+    ///
+    /// - [`XlsxError::Xml`] if an external link XML part cannot be parsed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use calamine::{open_workbook, Error, Xlsx};
+    ///
+    /// fn main() -> Result<(), Error> {
+    ///     let path = "tests/external_links.xlsx";
+    ///
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///
+    ///     for link in workbook.external_links()? {
+    ///         println!("External workbook: {:?}", link.target);
+    ///         for sheet in &link.sheets {
+    ///             println!("  {}: {} saved values", sheet.name, sheet.data.used_cells().count());
+    ///         }
+    ///     }
+    ///
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn external_links(&mut self) -> Result<Vec<ExternalLink>, XlsxError> {
+        let mut links = Vec::with_capacity(self.external_link_paths.len());
+        for path in &self.external_link_paths {
+            let link = match path {
+                Some(path) => read_external_link(&mut self.zip, path, &self.zip_path_cache)?,
+                None => ExternalLink::default(),
+            };
+            links.push(link);
+        }
+        Ok(links)
+    }
 }
 
 /// A hyperlink declared on an XLSX worksheet.
@@ -2608,6 +2670,227 @@ impl Hyperlink {
     pub fn contains(&self, row: u32, column: u32) -> bool {
         self.range.contains(row, column)
     }
+}
+
+/// An external workbook that the formulas in an XLSX workbook refer to.
+///
+/// Excel saves the values of the cells and the defined names of the external
+/// workbook that the formulas refer to. See [`Xlsx::external_links()`].
+#[derive(Debug, Default, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct ExternalLink {
+    /// The path or URL of the external workbook, as it is stored in the file,
+    /// for example `Book2.xlsx` or `file:///C:\Data\Book2.xlsx`.
+    ///
+    /// It is [`None`] for an external link that isn't to a workbook, such as a
+    /// DDE or OLE link.
+    pub target: Option<String>,
+
+    /// The worksheets of the external workbook, in workbook order.
+    pub sheets: Vec<ExternalSheet>,
+
+    /// The defined names of the external workbook.
+    pub defined_names: Vec<ExternalDefinedName>,
+}
+
+/// A worksheet of an external workbook, with the cell values that Excel saved
+/// from it.
+#[derive(Debug, Default, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct ExternalSheet {
+    /// The name of the worksheet.
+    pub name: String,
+
+    /// The saved cell values, at their position in the worksheet. Only the
+    /// values of the cells that formulas refer to are saved.
+    pub data: Range<Data>,
+}
+
+/// A defined name of an external workbook.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExternalDefinedName {
+    /// The name.
+    pub name: String,
+
+    /// The formula or range that the name refers to, without a leading `=`.
+    pub formula: String,
+
+    /// The index in [`ExternalLink::sheets`] of the worksheet that the name is
+    /// local to, or [`None`] for a name that applies to the whole workbook.
+    pub scope: Option<usize>,
+}
+
+/// Read an external link part, with the values that were saved from the
+/// external workbook.
+fn read_external_link<RS>(
+    zip: &mut ZipArchive<RS>,
+    path: &str,
+    cache: &ZipPathCache,
+) -> Result<ExternalLink, XlsxError>
+where
+    RS: Read + Seek,
+{
+    let targets = read_external_link_targets(zip, &rels_path(path), cache)?;
+    let mut xml = match xml_reader(zip, path, cache) {
+        None => return Ok(ExternalLink::default()),
+        Some(x) => x?,
+    };
+
+    let mut link = ExternalLink::default();
+    // The saved cells of each worksheet, in the order of `link.sheets`.
+    let mut sheet_cells: Vec<Vec<Cell<Data>>> = Vec::new();
+    let mut sheet_index = None;
+    let mut row = 0;
+    let mut col = 0;
+    let mut value = String::new();
+    let mut buf = Vec::with_capacity(1024);
+    let mut cell_buf = Vec::with_capacity(256);
+    let mut value_buf = Vec::with_capacity(256);
+    loop {
+        buf.clear();
+        match xml.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                "externalBook" => {
+                    link.target = e
+                        .raw_attr_local("id")?
+                        .and_then(|id| targets.get(id))
+                        .cloned();
+                }
+                "sheetName" => {
+                    let name = match e.raw_attr("val")? {
+                        Some(name) => decode_attr(name)?,
+                        None => String::new(),
+                    };
+                    link.sheets.push(ExternalSheet {
+                        name,
+                        data: Range::empty(),
+                    });
+                }
+                "definedName" => {
+                    let (name, refers_to, sheet_id) = get_attrs!(
+                        e,
+                        "name" => name,
+                        "refersTo" => refers_to,
+                        "sheetId" => sheet_id
+                    )?;
+                    let mut formula = match refers_to {
+                        Some(formula) => decode_attr(formula)?,
+                        None => String::new(),
+                    };
+                    if formula.starts_with('=') {
+                        formula.remove(0);
+                    }
+                    link.defined_names.push(ExternalDefinedName {
+                        name: name.map(decode_attr).transpose()?.unwrap_or_default(),
+                        formula,
+                        scope: sheet_id.and_then(|id| id.parse().ok()),
+                    });
+                }
+                "sheetData" => {
+                    // The cells of a worksheet are saved after the names of
+                    // all the worksheets.
+                    sheet_cells.resize_with(link.sheets.len(), Vec::new);
+                    sheet_index = e
+                        .raw_attr("sheetId")?
+                        .and_then(|id| id.parse::<usize>().ok());
+                }
+                "row" => {
+                    if let Some(r) = e.raw_attr("r")? {
+                        row = get_row(r)?;
+                    }
+                    col = 0;
+                }
+                "cell" => {
+                    let (pos_attr, type_attr) = get_attrs!(e, "r" => r, "t" => t)?;
+                    let pos = match pos_attr {
+                        Some(r) => get_row_column(r)?,
+                        None => (row, col),
+                    };
+                    col = pos.1 + 1;
+
+                    let mut cell_value = None;
+                    loop {
+                        cell_buf.clear();
+                        match xml.read_event_into(&mut cell_buf)? {
+                            Event::Start(v) if v.local_name().as_ref() == "v" => {
+                                value.clear();
+                                loop {
+                                    value_buf.clear();
+                                    match xml.read_event_into(&mut value_buf)? {
+                                        Event::Text(t) => value.push_str(&t.xml10_content()),
+                                        Event::GeneralRef(entity) => {
+                                            unescape_entity_to_buffer(&entity, &mut value)?;
+                                        }
+                                        Event::End(end) if end.local_name().as_ref() == "v" => {
+                                            break
+                                        }
+                                        Event::Eof => return Err(XlsxError::XmlEof("v")),
+                                        _ => (),
+                                    }
+                                }
+                                cell_value = Some(read_external_value(&value, type_attr)?);
+                            }
+                            Event::End(end) if end.local_name().as_ref() == "cell" => break,
+                            Event::Eof => return Err(XlsxError::XmlEof("cell")),
+                            _ => (),
+                        }
+                    }
+
+                    let cells = sheet_index.and_then(|index| sheet_cells.get_mut(index));
+                    if let (Some(cells), Some(value)) = (cells, cell_value) {
+                        cells.push(Cell::new(pos, value));
+                    }
+                }
+                _ => (),
+            },
+            Ok(Event::End(e)) if e.local_name().as_ref() == "sheetData" => sheet_index = None,
+            Ok(Event::End(e)) if e.local_name().as_ref() == "externalLink" => break,
+            Ok(Event::Eof) => return Err(XlsxError::XmlEof("externalLink")),
+            Err(e) => return Err(XlsxError::Xml(e)),
+            _ => (),
+        }
+    }
+
+    for (sheet, cells) in link.sheets.iter_mut().zip(sheet_cells) {
+        sheet.data = Range::from_sparse(cells)?;
+    }
+    Ok(link)
+}
+
+/// Read the targets of the relationships of an external link part, by
+/// relationship id.
+fn read_external_link_targets<RS>(
+    zip: &mut ZipArchive<RS>,
+    rels_path: &str,
+    cache: &ZipPathCache,
+) -> Result<HashMap<String, String>, XlsxError>
+where
+    RS: Read + Seek,
+{
+    let mut targets = HashMap::new();
+    let mut xml = match xml_reader(zip, rels_path, cache) {
+        None => return Ok(targets),
+        Some(x) => x?,
+    };
+
+    let mut buf = Vec::with_capacity(256);
+    loop {
+        buf.clear();
+        match xml.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) if e.local_name().as_ref() == "Relationship" => {
+                let (id, target) = get_attrs!(e, "Id" => id, "Target" => target)?;
+                if let (Some(id), Some(target)) = (id, target) {
+                    targets.insert(id.to_string(), decode_attr(target)?);
+                }
+            }
+            Ok(Event::End(e)) if e.local_name().as_ref() == "Relationships" => break,
+            Ok(Event::Eof) => return Err(XlsxError::XmlEof("Relationships")),
+            Err(e) => return Err(XlsxError::Xml(e)),
+            _ => (),
+        }
+    }
+    Ok(targets)
 }
 
 /// Read the hyperlink relationships for a sheet from its `.rels` file.
@@ -2853,6 +3136,7 @@ impl<RS: Read + Seek> Reader<RS> for Xlsx<RS> {
             merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
+            external_link_paths: Vec::new(),
         };
         xlsx.read_package_relationships()?;
         xlsx.read_shared_strings()?;
@@ -5199,6 +5483,7 @@ mod tests {
             merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
+            external_link_paths: Vec::new(),
         };
 
         assert!(xlsx.read_shared_strings().is_ok());
@@ -5252,6 +5537,7 @@ mod tests {
             merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
+            external_link_paths: Vec::new(),
         };
 
         assert!(xlsx.read_styles().is_ok());
