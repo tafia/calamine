@@ -16,7 +16,6 @@ use log::debug;
 
 use encoding_rs::UTF_16LE;
 use quick_xml::events::Event;
-use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
 use zip::read::{ZipArchive, ZipFile};
 use zip::result::ZipError;
@@ -274,7 +273,7 @@ impl<RS: Read + Seek> Xlsb<RS> {
 
                 loop {
                     match xml.read_event_into(&mut buf) {
-                        Ok(Event::Start(e)) if e.name() == QName("Relationship") => {
+                        Ok(Event::Start(e)) if e.local_name().as_ref() == "Relationship" => {
                             let (id, target) = get_attrs!(e, "Id" => id, "Target" => target)?;
                             if let (Some(id), Some(target)) = (id, target) {
                                 relationships.insert(id.to_string(), decode_attr(target)?);
