@@ -5957,6 +5957,74 @@ fn test_xlsb_empty_wb_prop_record() {
 }
 
 #[test]
+fn test_xlsb_empty_begin_sst_record() {
+    // Test that a BrtBeginSst record with no data returns an error instead of
+    // panicking. See issue #847.
+    let path = test_path("empty_begin_sst_record.xlsb");
+    assert!(
+        matches!(
+            open_workbook::<Xlsb<_>, _>(path),
+            Err(calamine::XlsbError::Unrecognized {
+                typ: "BrtBeginSst record length",
+                ..
+            })
+        ),
+        "Expected XlsbError::Unrecognized"
+    );
+}
+
+#[test]
+fn test_xlsb_empty_begin_fmts_record() {
+    // Test that a BrtBeginFmts record with no data returns an error instead of
+    // panicking. See issue #847.
+    let path = test_path("empty_begin_fmts_record.xlsb");
+    assert!(
+        matches!(
+            open_workbook::<Xlsb<_>, _>(path),
+            Err(calamine::XlsbError::Unrecognized {
+                typ: "BrtBeginFmts record length",
+                ..
+            })
+        ),
+        "Expected XlsbError::Unrecognized"
+    );
+}
+
+#[test]
+fn test_xlsb_empty_begin_cell_xfs_record() {
+    // Test that a BrtBeginCellXFs record with no data returns an error instead
+    // of panicking. See issue #847.
+    let path = test_path("empty_begin_cell_xfs_record.xlsb");
+    assert!(
+        matches!(
+            open_workbook::<Xlsb<_>, _>(path),
+            Err(calamine::XlsbError::Unrecognized {
+                typ: "BrtBeginCellXFs record length",
+                ..
+            })
+        ),
+        "Expected XlsbError::Unrecognized"
+    );
+}
+
+#[test]
+fn test_xlsb_empty_extern_sheet_record() {
+    // Test that a BrtExternSheet record with no data returns an error instead
+    // of panicking. See issue #847.
+    let path = test_path("empty_extern_sheet_record.xlsb");
+    assert!(
+        matches!(
+            open_workbook::<Xlsb<_>, _>(path),
+            Err(calamine::XlsbError::Unrecognized {
+                typ: "BrtExternSheet record length",
+                ..
+            })
+        ),
+        "Expected XlsbError::Unrecognized"
+    );
+}
+
+#[test]
 fn test_xlsb_short_cell_record() {
     // Test that a BrtCellIsst record that ends before the shared string index
     // returns an error instead of reading the bytes of an earlier record. See
