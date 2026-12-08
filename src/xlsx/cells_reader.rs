@@ -3,8 +3,12 @@
 // Copyright 2016-2026, Johann Tuffe.
 
 use quick_xml::events::{BytesStart, Event};
+use quick_xml::name::QName;
+use quick_xml::reader::Span;
+use quick_xml::Reader as XmlReader;
 use std::collections::HashMap;
-use std::io::{Read, Seek};
+use std::io::{BufReader, Read, Seek};
+use zip::read::ZipFile;
 
 use super::{
     expand_shared_formula, get_dimension, get_row, get_row_column, read_string_with_bufs,
@@ -170,6 +174,32 @@ struct XlsxCellFormulaMetadataRecordInternal<'a> {
     formula: Option<FormulaMetadata>,
 }
 
+/// The XML reader of a worksheet: one given to [`XlsxCellReader::new`], or one
+/// that `Xlsx` opened for the part. A given reader is kept as it is, with the
+/// events it has already read.
+enum WorksheetXml<'a, RS: Read + Seek> {
+    Given(XmlReader<BufReader<ZipFile<'a, RS>>>),
+    Part(XlReader<'a, RS>),
+}
+
+impl<RS: Read + Seek> WorksheetXml<'_, RS> {
+    #[inline]
+    fn read_event_into<'b>(&mut self, buf: &'b mut Vec<u8>) -> quick_xml::Result<Event<'b>> {
+        match self {
+            Self::Given(xml) => xml.read_event_into(buf),
+            Self::Part(xml) => xml.read_event_into(buf),
+        }
+    }
+
+    #[inline]
+    fn read_to_end_into(&mut self, end: QName, buf: &mut Vec<u8>) -> quick_xml::Result<Span> {
+        match self {
+            Self::Given(xml) => xml.read_to_end_into(end, buf),
+            Self::Part(xml) => xml.read_to_end_into(end, buf),
+        }
+    }
+}
+
 /// An xlsx Cell Iterator.
 ///
 /// The `next_*` methods all advance the same XML stream. Use one streaming
@@ -179,7 +209,7 @@ pub struct XlsxCellReader<'a, RS>
 where
     RS: Read + Seek,
 {
-    xml: XlReader<'a, RS>,
+    xml: WorksheetXml<'a, RS>,
     strings: &'a [String],
     formats: &'a [CellFormat],
     styles: &'a [Style],
@@ -200,7 +230,29 @@ where
 {
     /// Create a new XLSX cell reader over a worksheet XML stream.
     pub fn new(
-        mut xml: XlReader<'a, RS>,
+        xml: XmlReader<BufReader<ZipFile<'a, RS>>>,
+        strings: &'a [String],
+        formats: &'a [CellFormat],
+        styles: &'a [Style],
+        is_1904: bool,
+    ) -> Result<Self, XlsxError> {
+        Self::from_xml(WorksheetXml::Given(xml), strings, formats, styles, is_1904)
+    }
+
+    /// Create a new XLSX cell reader over a worksheet part opened by
+    /// `xml_reader()`.
+    pub(crate) fn from_part(
+        xml: XlReader<'a, RS>,
+        strings: &'a [String],
+        formats: &'a [CellFormat],
+        styles: &'a [Style],
+        is_1904: bool,
+    ) -> Result<Self, XlsxError> {
+        Self::from_xml(WorksheetXml::Part(xml), strings, formats, styles, is_1904)
+    }
+
+    fn from_xml(
+        mut xml: WorksheetXml<'a, RS>,
         strings: &'a [String],
         formats: &'a [CellFormat],
         styles: &'a [Style],
@@ -406,7 +458,7 @@ where
     }
 
     fn read_formula_record(
-        xml: &mut XlReader<'_, RS>,
+        xml: &mut WorksheetXml<'_, RS>,
         formulas: &mut HashMap<usize, SharedFormula>,
         array_formulas: &mut Vec<SharedFormula>,
         e: &BytesStart<'_>,
@@ -752,7 +804,7 @@ where
 /// (avoids repeating attribute iteration on the `<c>` element).
 fn read_value<'s, RS>(
     ctx: &WorkbookContext<'s>,
-    xml: &mut XlReader<'_, RS>,
+    xml: &mut WorksheetXml<'_, RS>,
     e: &BytesStart<'_>,
     style_attr: Option<&str>,
     type_attr: Option<&str>,
@@ -764,8 +816,15 @@ where
     Ok(match e.local_name().as_ref() {
         "is" => {
             // inlineStr
-            read_string_with_bufs(xml, e.name(), &mut bufs.xml, &mut bufs.str_inner)?
-                .map_or(DataRef::Empty, DataRef::String)
+            let string = match xml {
+                WorksheetXml::Given(xml) => {
+                    read_string_with_bufs(xml, e.name(), &mut bufs.xml, &mut bufs.str_inner)?
+                }
+                WorksheetXml::Part(xml) => {
+                    read_string_with_bufs(xml, e.name(), &mut bufs.xml, &mut bufs.str_inner)?
+                }
+            };
+            string.map_or(DataRef::Empty, DataRef::String)
         }
         // Ignore <v> for inlineStr cells since it is redundant. The value is in
         // the <is> element, which is handled above.
@@ -878,7 +937,7 @@ fn read_v<'s>(
     }
 }
 
-fn read_formula<RS>(xml: &mut XlReader<RS>, e: &BytesStart) -> Result<Option<String>, XlsxError>
+fn read_formula<RS>(xml: &mut WorksheetXml<RS>, e: &BytesStart) -> Result<Option<String>, XlsxError>
 where
     RS: Read + Seek,
 {

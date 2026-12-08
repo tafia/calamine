@@ -10,12 +10,15 @@ mod style_parser;
 use std::collections::HashMap;
 #[cfg(feature = "picture")]
 use std::collections::HashSet;
-use std::io::{BufReader, Cursor};
+use std::io::{BufRead, BufReader, Chain, Cursor};
 use std::io::{Read, Seek};
+use std::panic::AssertUnwindSafe;
 use std::str::FromStr;
 
 use cfb::CompoundFile;
+use encoding_rs::{Encoding, REPLACEMENT, UTF_16BE, UTF_16LE, UTF_8};
 use log::warn;
+use quick_xml::encoding::DecodingReader;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
@@ -42,7 +45,53 @@ pub use cells_reader::{
     XlsxCellFormula, XlsxCellFormulaMetadataRecord, XlsxCellReader, XlsxFormulaMetadata,
 };
 
-pub(crate) type XlReader<'a, RS> = XmlReader<BufReader<ZipFile<'a, RS>>>;
+pub(crate) type XlReader<'a, RS> = XmlReader<BufReader<XmlPart<'a, RS>>>;
+
+/// A zip file entry after bytes that were already read from it.
+type PrefixedZipFile<'a, RS> = Chain<Cursor<Vec<u8>>, ZipFileRest<'a, RS>>;
+
+/// The rest of a zip file entry, or the error that stopped reading it.
+pub(crate) enum ZipFileRest<'a, RS: Read> {
+    File(ZipFile<'a, RS>),
+    /// `std::io::Error` isn't `RefUnwindSafe`, so it is wrapped to keep the
+    /// readers that hold it `RefUnwindSafe`.
+    Failed(Option<AssertUnwindSafe<std::io::Error>>),
+}
+
+impl<RS: Read> Read for ZipFileRest<'_, RS> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            ZipFileRest::File(file) => file.read(buf),
+            ZipFileRest::Failed(error) => error.take().map_or(Ok(0), |e| Err(e.0)),
+        }
+    }
+}
+
+/// The bytes of an XML part, below the `BufReader` that the XML reader uses.
+///
+/// A UTF-8 part is read from the zip file entry as it is, so the XML reader
+/// keeps the buffer that the encoding was chosen from, and the variant is only
+/// matched when the buffer is refilled.
+pub(crate) enum XmlPart<'a, RS: Read> {
+    /// The zip file entry, in UTF-8.
+    Raw(ZipFile<'a, RS>),
+    /// The zip file entry, in UTF-8, after bytes that were already read from it.
+    Prefixed(PrefixedZipFile<'a, RS>),
+    /// The zip file entry, transcoded to UTF-8.
+    Decoded(Box<DecodingReader<BufReader<PrefixedZipFile<'a, RS>>>>),
+}
+
+impl<RS: Read> Read for XmlPart<'_, RS> {
+    // Not inlined, so that the XML reader's code for a full buffer stays small.
+    #[inline(never)]
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            XmlPart::Raw(r) => r.read(buf),
+            XmlPart::Prefixed(r) => r.read(buf),
+            XmlPart::Decoded(r) => r.read(buf),
+        }
+    }
+}
 
 /// Maximum number of rows allowed in an XLSX file.
 pub const MAX_ROWS: u32 = 1_048_576;
@@ -2786,7 +2835,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
         let strings = &self.strings;
         let formats = &self.formats;
         let styles = &self.styles;
-        XlsxCellReader::new(xml, strings, formats, styles, is_1904)
+        XlsxCellReader::from_part(xml, strings, formats, styles, is_1904)
     }
 
     /// Get the cell styles for the worksheet with the given name.
@@ -3096,7 +3145,7 @@ pub(crate) fn xml_reader<'a, RS: Read + Seek>(
 ) -> Option<Result<XlReader<'a, RS>, XlsxError>> {
     match cache.by_path(zip, path)? {
         Ok(f) => {
-            let mut r = XmlReader::from_reader(BufReader::new(f));
+            let mut r = XmlReader::from_reader(xml_part_reader(f));
             let config = r.config_mut();
             config.check_end_names = false;
             config.trim_text(false);
@@ -3105,6 +3154,130 @@ pub(crate) fn xml_reader<'a, RS: Read + Seek>(
             Some(Ok(r))
         }
         Err(e) => Some(Err(e.into())),
+    }
+}
+
+/// Returns a buffered reader over an XML part that yields UTF-8.
+///
+/// The encoding is chosen from the first buffer of the part, which the XML
+/// reader fills first anyway, so a UTF-8 part is read from that same buffer.
+/// More bytes are read only when the buffer is too short to choose. UTF-16 is
+/// used only when the bytes show it. Another encoding named in the XML
+/// declaration is used to decode the whole part.
+fn xml_part_reader<RS: Read>(file: ZipFile<'_, RS>) -> BufReader<XmlPart<'_, RS>> {
+    let mut reader = BufReader::new(XmlPart::Raw(file));
+    let mut head = loop {
+        match reader.fill_buf() {
+            Ok(bytes) => break part_head(bytes, bytes.is_empty()),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            // The error is returned when the XML reader reads the part.
+            Err(e) => {
+                let rest = ZipFileRest::Failed(Some(AssertUnwindSafe(e)));
+                return BufReader::new(XmlPart::Prefixed(Cursor::new(Vec::new()).chain(rest)));
+            }
+        }
+    };
+    if let PartHead::Utf8 = head {
+        return reader;
+    }
+
+    let mut bytes = reader.buffer().to_vec();
+    let XmlPart::Raw(file) = reader.into_inner() else {
+        unreachable!("the reader of a new part starts with the zip file entry");
+    };
+    let mut rest = ZipFileRest::File(file);
+    // Read the rest of an XML declaration that didn't fit in the first buffer,
+    // doubling the bytes read each time so that they are searched in linear
+    // time, up to `MAX_DECL_LEN` bytes in all. A read error is returned after
+    // the bytes that were read before it.
+    while let PartHead::Incomplete = head {
+        // `part_head` doesn't return `Incomplete` for `MAX_DECL_LEN` bytes.
+        let limit = bytes.len().max(1024).min(MAX_DECL_LEN - bytes.len());
+        let at_end = match rest.by_ref().take(limit as u64).read_to_end(&mut bytes) {
+            Ok(n) => n < limit,
+            Err(e) => {
+                rest = ZipFileRest::Failed(Some(AssertUnwindSafe(e)));
+                true
+            }
+        };
+        head = part_head(&bytes, at_end);
+    }
+
+    let input = Cursor::new(bytes).chain(rest);
+    match head {
+        PartHead::Encoded(encoding) => {
+            let mut decoder = DecodingReader::new(BufReader::new(input));
+            decoder.set_encoding(encoding);
+            BufReader::new(XmlPart::Decoded(Box::new(decoder)))
+        }
+        PartHead::Utf8 | PartHead::Incomplete => BufReader::new(XmlPart::Prefixed(input)),
+    }
+}
+
+/// What the first bytes of an XML part show about its encoding.
+#[derive(Debug, PartialEq)]
+enum PartHead {
+    /// More bytes are needed.
+    Incomplete,
+    /// The part is in UTF-8.
+    Utf8,
+    /// The part is in this encoding.
+    Encoded(&'static Encoding),
+}
+
+/// The number of bytes at the start of a part that are searched for the end of
+/// an XML declaration. A declaration is a few dozen bytes. A longer one is left
+/// to the XML reader as UTF-8, so that the bytes held to choose the encoding of
+/// a part stay small.
+const MAX_DECL_LEN: usize = 64 * 1024;
+
+/// The start of the XML declaration that Excel writes, up to the encoding name.
+const DECL_START: &[u8] = br#"<?xml version="1.0" encoding=""#;
+
+/// Returns what `head`, the first bytes of an XML part, show about its
+/// encoding. `at_end` is true if the part has no more bytes.
+fn part_head(head: &[u8], at_end: bool) -> PartHead {
+    match head {
+        [0xff, 0xfe, ..] | [b'<', 0, ..] => PartHead::Encoded(UTF_16LE),
+        [0xfe, 0xff, ..] | [0, b'<', ..] => PartHead::Encoded(UTF_16BE),
+        // The declaration that Excel writes, also with the encoding name in
+        // lower case.
+        _ if head.starts_with(DECL_START)
+            && head[DECL_START.len()..]
+                .get(..6)
+                .is_some_and(|name| name.eq_ignore_ascii_case(b"UTF-8\"")) =>
+        {
+            PartHead::Utf8
+        }
+        [b'<', b'?', b'x', b'm', b'l', b' ' | b'\t' | b'\r' | b'\n', ..] => {
+            declared_encoding(head, at_end)
+        }
+        _ if head.len() < 6 && !at_end => PartHead::Incomplete,
+        // No XML declaration, or a UTF-8 BOM before it.
+        _ => PartHead::Utf8,
+    }
+}
+
+/// Returns the encoding named in the XML declaration at the start of `head`.
+/// The declaration is ignored when it names UTF-8, UTF-16, which the bytes
+/// would show, or an encoding that isn't supported.
+fn declared_encoding(head: &[u8], at_end: bool) -> PartHead {
+    // The declaration ends at the first `?>`. Its values cannot hold `?>`.
+    let searched = &head[..head.len().min(MAX_DECL_LEN)];
+    let Some(end) = searched.windows(2).position(|w| w == b"?>") else {
+        return if at_end || head.len() >= MAX_DECL_LEN {
+            PartHead::Utf8
+        } else {
+            PartHead::Incomplete
+        };
+    };
+    let mut prolog = XmlReader::from_reader(&head[..end + 2]);
+    match prolog.read_event() {
+        Ok(_) => match prolog.encoding() {
+            e if e == UTF_8 || e == UTF_16LE || e == UTF_16BE || e == REPLACEMENT => PartHead::Utf8,
+            e => PartHead::Encoded(e),
+        },
+        Err(_) => PartHead::Utf8,
     }
 }
 
@@ -3204,15 +3377,12 @@ fn get_row_and_optional_column(range: &str) -> Result<(u32, Option<u32>), XlsxEr
 
 /// Attempts to read either a simple or richtext string, reusing caller-provided
 /// buffers to avoid per-call allocations.
-pub(crate) fn read_string_with_bufs<RS>(
-    xml: &mut XlReader<'_, RS>,
+pub(crate) fn read_string_with_bufs<R: BufRead>(
+    xml: &mut XmlReader<R>,
     closing: QName,
     xml_buf: &mut Vec<u8>,
     text_buf: &mut Vec<u8>,
-) -> Result<Option<String>, XlsxError>
-where
-    RS: Read + Seek,
-{
+) -> Result<Option<String>, XlsxError> {
     let mut rich_buffer: Option<String> = None;
     let mut is_phonetic_text = false;
     loop {
@@ -4514,6 +4684,62 @@ mod tests {
                 end: (1_048_575, 16_383),
             }
         );
+    }
+
+    #[test]
+    fn test_xlsx_xml_part_encoding() {
+        // Test that the encoding of an XML part is chosen from its first bytes,
+        // and that its XML declaration is ignored when it can't be right.
+        let decl = |name: &str| format!(r#"<?xml version="1.0" encoding="{name}"?><a/>"#);
+        let long = format!(
+            r#"<?xml version="1.0"{} encoding="EUC-KR"?>"#,
+            " ".repeat(9000)
+        );
+        let cases = [
+            ("<worksheet/>".to_string(), PartHead::Utf8),
+            (decl("UTF-8"), PartHead::Utf8),
+            (decl("utf-8"), PartHead::Utf8),
+            (decl("EUC-KR"), PartHead::Encoded(encoding_rs::EUC_KR)),
+            (
+                "<?xml version='1.0' encoding='windows-1252'?>".to_string(),
+                PartHead::Encoded(encoding_rs::WINDOWS_1252),
+            ),
+            (long.clone(), PartHead::Encoded(encoding_rs::EUC_KR)),
+            (decl("UTF-16"), PartHead::Utf8),
+            (decl("ISO-2022-KR"), PartHead::Utf8),
+            (decl("unknown"), PartHead::Utf8),
+            (format!("\u{feff}{}", decl("EUC-KR")), PartHead::Utf8),
+            ("<?xml".to_string(), PartHead::Incomplete),
+        ];
+        for (head, expected) in cases {
+            assert_eq!(part_head(head.as_bytes(), false), expected, "{head}");
+        }
+        let utf16: [(&[u8], PartHead); 4] = [
+            (b"\xff\xfe<\0", PartHead::Encoded(UTF_16LE)),
+            (b"<\0a\0", PartHead::Encoded(UTF_16LE)),
+            (b"\xfe\xff\0<", PartHead::Encoded(UTF_16BE)),
+            (b"\0<\0a", PartHead::Encoded(UTF_16BE)),
+        ];
+        for (head, expected) in utf16 {
+            assert_eq!(part_head(head, false), expected, "{head:?}");
+        }
+        let too_long = format!(
+            r#"<?xml version="1.0"{} encoding="EUC-KR"?>"#,
+            " ".repeat(MAX_DECL_LEN)
+        );
+        assert_eq!(part_head(too_long.as_bytes(), false), PartHead::Utf8);
+        let start = &long.as_bytes()[..8192];
+        assert_eq!(part_head(start, false), PartHead::Incomplete);
+        assert_eq!(part_head(start, true), PartHead::Utf8);
+        assert_eq!(part_head(b"<?xml", true), PartHead::Utf8);
+    }
+
+    #[test]
+    fn test_xlsx_cells_reader_ref_unwind_safe() {
+        // Test that the cell reader is `RefUnwindSafe`, although it can hold an
+        // I/O error from the start of a part.
+        fn check<T: std::panic::RefUnwindSafe>() {}
+        check::<XlsxCellReader<'static, Cursor<Vec<u8>>>>();
     }
 
     #[test]
