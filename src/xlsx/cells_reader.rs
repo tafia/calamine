@@ -16,7 +16,7 @@ use crate::{
     formats::{format_excel_f64_ref, CellFormat},
     style::Style,
     utils::{unescape_entity_to_buffer, unescape_xml},
-    Cell, CellErrorType, XlsxError,
+    Cell, CellErrorType, Data, XlsxError,
 };
 
 #[derive(Clone, Debug)]
@@ -876,6 +876,17 @@ fn read_v<'s>(
         }
         Some(t) => Err(XlsxError::CellTAttribute(t.to_string())),
     }
+}
+
+/// Parse the `<v>` value of a cell of an external workbook, which has a type
+/// but no style.
+pub(crate) fn read_external_value(v: &str, type_attr: Option<&str>) -> Result<Data, XlsxError> {
+    let ctx = WorkbookContext {
+        strings: &[],
+        formats: &[],
+        is_1904: false,
+    };
+    read_v(&ctx, v, None, type_attr).map(Data::from)
 }
 
 fn read_formula<RS>(xml: &mut XlReader<RS>, e: &BytesStart) -> Result<Option<String>, XlsxError>
