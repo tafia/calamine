@@ -3144,6 +3144,72 @@ fn test_xlsx_array_formula() {
 }
 
 #[test]
+fn test_xlsx_array_formula_metadata() {
+    // Test that array and dynamic array formulas are returned with their range
+    // for every cell of the range, in a file saved by Excel. The dynamic array
+    // formulas in C1, C5 and C11 couldn't spill so their range is one cell.
+    // See issue #785.
+    let mut xlsx: Xlsx<_> = wb("rich_errors.xlsx");
+    let mut reader = xlsx.worksheet_cells_reader("Sheet1").unwrap();
+    let mut formulas = Vec::new();
+    while let Some(record) = reader.next_cell_with_formula_metadata().unwrap() {
+        if record.pos == (0, 2) {
+            assert_eq!(record.value, DataRef::Error(Spill));
+        }
+        if let Some(formula) = record.formula {
+            formulas.push((record.pos, formula));
+        }
+    }
+    drop(reader);
+
+    let normal = |formula: &str| XlsxFormulaMetadata::Normal {
+        formula: formula.to_string(),
+    };
+    let array = |start: (u32, u32), end: (u32, u32), formula: &str| XlsxFormulaMetadata::Array {
+        range: Dimensions::new(start, end),
+        formula: formula.to_string(),
+    };
+    let dynamic =
+        |start: (u32, u32), end: (u32, u32), formula: &str| XlsxFormulaMetadata::Dynamic {
+            range: Dimensions::new(start, end),
+            formula: formula.to_string(),
+        };
+    let sequence_3 = dynamic((0, 0), (2, 0), "_xlfn.SEQUENCE(3)");
+    let times_2 = array((0, 4), (2, 4), "A1:A3*2");
+    let sequence_2_2 = dynamic((12, 2), (13, 3), "_xlfn.SEQUENCE(2,2)");
+    assert_eq!(
+        formulas,
+        vec![
+            ((0, 0), sequence_3.clone()),
+            ((0, 2), dynamic((0, 2), (0, 2), "_xlfn.SEQUENCE(1,2)")),
+            ((0, 4), times_2.clone()),
+            ((1, 0), sequence_3.clone()),
+            ((1, 4), times_2.clone()),
+            ((2, 0), sequence_3),
+            ((2, 2), normal("_xlfn.LAMBDA(_xlpm.x,_xlpm.x)")),
+            ((2, 4), times_2),
+            ((4, 2), dynamic((4, 2), (4, 2), "_xlfn.SEQUENCE(2)")),
+            ((7, 2), normal("1/0")),
+            ((8, 2), normal("NA()")),
+            (
+                (10, 2),
+                dynamic((10, 2), (10, 2), "_xlfn._xlws.FILTER(A1:A3,A1:A3>5)")
+            ),
+            ((12, 2), sequence_2_2.clone()),
+            ((12, 3), sequence_2_2.clone()),
+            ((13, 2), sequence_2_2.clone()),
+            ((13, 3), sequence_2_2),
+        ]
+    );
+
+    // The formula text is also returned for every cell of the range.
+    let formulas = xlsx.worksheet_formula("Sheet1").unwrap();
+    let formula_at = |pos| formulas.get_value(pos).map(std::string::String::as_str);
+    assert_eq!(formula_at((2, 0)), Some("_xlfn.SEQUENCE(3)")); // A3.
+    assert_eq!(formula_at((13, 3)), Some("_xlfn.SEQUENCE(2,2)")); // D14.
+}
+
+#[test]
 fn test_xlsx_shared_formula_dragged() {
     // Test that dragged (shared) formulas are expanded for each cell.
     // See issue #391.
@@ -6271,6 +6337,33 @@ fn test_xlsx_newer_error_values() {
     for (row, error) in errors.into_iter().enumerate() {
         assert_eq!(range.get_value((row as u32 + 1, 1)), Some(&Error(error)));
     }
+}
+
+#[test]
+fn test_xlsx_rich_value_error_values() {
+    // Test that the newer error values that Excel stores as rich values, with
+    // `#VALUE!` as the cached value of the cell, are read as the actual error.
+    // Other error values, and the rich value of a picture in a cell, aren't
+    // changed. See issue #785.
+    let mut xlsx: Xlsx<_> = wb("new_error_values.xlsx");
+    let range = xlsx.worksheet_range("Excel").unwrap();
+    assert_eq!(range.get_value((1, 1)), Some(&Error(Spill))); // B2.
+    assert_eq!(range.get_value((2, 1)), Some(&Error(Calc))); // B3.
+
+    // The two error structures in this file list their keys in a different
+    // order.
+    let mut xlsx: Xlsx<_> = wb("rich_errors.xlsx");
+    let range = xlsx.worksheet_range("Sheet1").unwrap();
+    assert_eq!(range.get_value((0, 2)), Some(&Error(Spill))); // C1.
+    assert_eq!(range.get_value((2, 2)), Some(&Error(Calc))); // C3.
+    assert_eq!(range.get_value((4, 2)), Some(&Error(Spill))); // C5.
+    assert_eq!(range.get_value((7, 2)), Some(&Error(Div0))); // C8.
+    assert_eq!(range.get_value((8, 2)), Some(&Error(NA))); // C9.
+    assert_eq!(range.get_value((10, 2)), Some(&Error(Calc))); // C11.
+
+    let mut xlsx: Xlsx<_> = wb("picture_richdata.xlsx");
+    let range = xlsx.worksheet_range("Sheet1").unwrap();
+    assert_eq!(range.get_value((1, 1)), Some(&Error(Value))); // B2.
 }
 
 #[test]
