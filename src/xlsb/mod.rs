@@ -34,8 +34,8 @@ use crate::utils::{picture_extension, zip_entry_by_index};
 use crate::vba::VbaProject;
 use crate::xlsx::{read_app_properties, read_core_properties, read_custom_properties};
 use crate::{
-    Cell, Data, Dimensions, HeaderRow, Metadata, Range, Reader, ReaderRef, Sheet, SheetType,
-    SheetVisible, WorkbookProperties,
+    Cell, Data, DateSystem, Dimensions, HeaderRow, Metadata, Range, Reader, ReaderRef, Sheet,
+    SheetType, SheetVisible, WorkbookProperties,
 };
 
 /// An enum for XLSB specific errors.
@@ -596,19 +596,7 @@ impl<RS: Read + Seek> Xlsb<RS> {
     ///
     /// Returns `true` if the workbook uses the 1904 date epoch (used by some older
     /// Mac versions of Excel), or `false` if it uses the standard 1900 date epoch.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use calamine::{open_workbook, Error, Xlsb};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///     let workbook: Xlsb<_> = open_workbook("tests/date_1904.xlsb")?;
-    ///     let is_1904 = workbook.has_1904_epoch();
-    ///     println!("Uses 1904 date system: {}", is_1904);
-    ///     Ok(())
-    /// }
-    /// ```
+    #[deprecated(since = "0.41.0", note = "use `Reader::date_system()` instead")]
     pub fn has_1904_epoch(&self) -> bool {
         self.is_1904
     }
@@ -888,6 +876,10 @@ impl<RS: Read + Seek> Reader<RS> for Xlsb<RS> {
 
     fn metadata(&self) -> &Metadata {
         &self.metadata
+    }
+
+    fn date_system(&self) -> DateSystem {
+        DateSystem::excel(self.is_1904)
     }
 
     /// MS-XLSB 2.1.7.62
