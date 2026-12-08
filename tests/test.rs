@@ -5909,6 +5909,21 @@ fn test_xlsb_sheet_relationship_not_found() {
 }
 
 #[test]
+fn test_xlsb_relationships_namespace_prefix() {
+    // Test that the relationships in workbook.bin.rels are read when their
+    // elements have a namespace prefix, as Python's ElementTree writes them.
+    // See issue #862.
+    let mut xlsb: Xlsb<_> = wb("relationships_namespace_prefix.xlsb");
+    assert_eq!(xlsb.sheet_names(), vec!["Sheet1", "Sheet2"]);
+
+    let range = xlsb.worksheet_range("Sheet1").unwrap();
+    range_eq!(range, [[String("first".to_string())]]);
+
+    let range = xlsb.worksheet_range("Sheet2").unwrap();
+    range_eq!(range, [[String("second".to_string())]]);
+}
+
+#[test]
 fn test_xlsb_short_ws_dim_record() {
     // Test that a BrtWsDim record shorter than 16 bytes returns an error
     // instead of panicking. See issue #799.
