@@ -35,8 +35,8 @@ use crate::vba::VbaProject;
 #[cfg(feature = "picture")]
 use crate::Picture;
 use crate::{
-    Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, Range, Reader, ReaderRef, Sheet,
-    SheetType, SheetVisible, Table, WorkbookProperties, MAX_CELLS,
+    Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, NameInfo, Range, Reader, ReaderRef,
+    Sheet, SheetType, SheetVisible, Table, WorkbookProperties, MAX_CELLS,
 };
 pub use cells_reader::{
     XlsxCellFormula, XlsxCellFormulaMetadataRecord, XlsxCellReader, XlsxFormulaMetadata,
@@ -638,6 +638,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
             Some(x) => x?,
         };
         let mut defined_names = Vec::new();
+        let mut name_info = Vec::new();
         let mut buf = Vec::with_capacity(1024);
         let mut val_buf = Vec::with_capacity(1024);
         loop {
@@ -711,7 +712,13 @@ impl<RS: Read + Seek> Xlsx<RS> {
                     }
                 }
                 Ok(Event::Start(e)) if e.local_name().as_ref() == "definedName" => {
-                    if let Some(val) = e.raw_attr("name")? {
+                    let (name, local_sheet_id, hidden) = get_attrs!(
+                        e,
+                        "name" => name,
+                        "localSheetId" => local_sheet_id,
+                        "hidden" => hidden
+                    )?;
+                    if let Some(val) = name {
                         let name = decode_attr(val)?;
                         val_buf.clear();
                         let mut value = String::new();
@@ -725,6 +732,10 @@ impl<RS: Read + Seek> Xlsx<RS> {
                             }
                         }
                         defined_names.push((name, value));
+                        name_info.push(NameInfo {
+                            scope: local_sheet_id.and_then(|id| id.parse().ok()),
+                            hidden: matches!(hidden, Some("1" | "true")),
+                        });
                     }
                 }
                 Ok(Event::End(e)) if e.local_name().as_ref() == "workbook" => break,
@@ -734,6 +745,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
             }
         }
         self.metadata.names = defined_names;
+        self.metadata.name_info = name_info;
         Ok(())
     }
 

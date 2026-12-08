@@ -106,6 +106,7 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek};
 use std::ops::{Index, IndexMut};
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub use crate::auto::{open_workbook_auto, open_workbook_auto_from_rs, Sheets};
 pub use crate::datatype::{Data, DataRef, DataType, ExcelDateTime, ExcelDateTimeType};
@@ -274,6 +275,36 @@ pub struct Picture {
     pub name: String,
 }
 
+/// A defined name of a workbook, with its scope and visibility.
+///
+/// See [`Reader::defined_names_metadata()`].
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DefinedName {
+    /// The name.
+    pub name: String,
+
+    /// The formula or the range that the name refers to, as in
+    /// [`Reader::defined_names()`].
+    pub formula: String,
+
+    /// The index of the worksheet that the name is local to, in the order of
+    /// [`Reader::sheet_names()`], or [`None`] for a name that applies to the
+    /// whole workbook.
+    pub scope: Option<usize>,
+
+    /// Whether the name is hidden from the user in the spreadsheet
+    /// application, such as the names that Excel creates for filters.
+    pub hidden: bool,
+}
+
+// The scope and visibility of a defined name.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct NameInfo {
+    pub(crate) scope: Option<usize>,
+    pub(crate) hidden: bool,
+}
+
 /// Common file metadata
 ///
 /// Depending on file type, some extra information may be stored
@@ -283,6 +314,10 @@ pub struct Metadata {
     sheets: Vec<Sheet>,
     /// Map of sheet names/sheet path within zip archive
     names: Vec<(String, String)>,
+    /// Scope and visibility of the defined names, in the order of `names`
+    name_info: Vec<NameInfo>,
+    /// Defined names with their scope and visibility, created when first used
+    defined_names: OnceLock<Vec<DefinedName>>,
 }
 
 /// Workbook document properties.
@@ -502,6 +537,50 @@ where
     /// Get all defined names (Ranges names etc)
     fn defined_names(&self) -> &[(String, String)] {
         &self.metadata().names
+    }
+
+    /// Get all the defined names of the workbook, with their scope and whether
+    /// they are hidden.
+    ///
+    /// The names are the same, and in the same order, as the names of
+    /// [`Reader::defined_names()`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use calamine::{open_workbook_auto, Error, Reader};
+    ///
+    /// fn main() -> Result<(), Error> {
+    ///     let workbook = open_workbook_auto("tests/workbook_metadata.xlsx")?;
+    ///
+    ///     for defined_name in workbook.defined_names_metadata() {
+    ///         println!(
+    ///             "{} = {}, local to sheet: {:?}, hidden: {}",
+    ///             defined_name.name, defined_name.formula, defined_name.scope, defined_name.hidden
+    ///         );
+    ///     }
+    ///
+    ///     Ok(())
+    /// }
+    /// ```
+    fn defined_names_metadata(&self) -> &[DefinedName] {
+        let metadata = self.metadata();
+        metadata.defined_names.get_or_init(|| {
+            metadata
+                .names
+                .iter()
+                .enumerate()
+                .map(|(index, (name, formula))| {
+                    let info = metadata.name_info.get(index).copied().unwrap_or_default();
+                    DefinedName {
+                        name: name.clone(),
+                        formula: formula.clone(),
+                        scope: info.scope,
+                        hidden: info.hidden,
+                    }
+                })
+                .collect()
+        })
     }
 
     /// Get the nth worksheet. Shortcut for getting the nth

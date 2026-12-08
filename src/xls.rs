@@ -23,8 +23,8 @@ use crate::utils::{
 };
 use crate::vba::VbaProject;
 use crate::{
-    oleps, sparse_len, Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, Range, Reader,
-    Sheet, SheetType, SheetVisible, WorkbookProperties, MAX_CELLS,
+    oleps, sparse_len, Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, NameInfo, Range,
+    Reader, Sheet, SheetType, SheetVisible, WorkbookProperties, MAX_CELLS,
 };
 
 /// An enum for XLS specific errors.
@@ -718,19 +718,20 @@ impl<RS: Read + Seek> Xls<RS> {
 
         debug!("formats: {:?}", self.formats);
 
-        let defined_names = defined_names
+        let (defined_names, name_info): (Vec<_>, Vec<_>) = defined_names
             .into_iter()
-            .map(|(name, (i, mut f))| {
-                if let Some(i) = i {
+            .map(|lbl| {
+                let mut f = lbl.formula;
+                if let Some(i) = lbl.xti {
                     let sh = xtis
                         .get(i)
                         .and_then(|xti| sheet_names.get(xti.itab_first as usize))
                         .map_or("#REF", |sh| &sh.1);
                     f = format!("{sh}!{f}");
                 }
-                (name, f)
+                ((lbl.name, f), lbl.info)
             })
-            .collect::<Vec<_>>();
+            .unzip();
 
         debug!("defined_names: {defined_names:?}");
 
@@ -910,6 +911,7 @@ impl<RS: Read + Seek> Xls<RS> {
 
         self.sheets = sheets;
         self.metadata.names = defined_names;
+        self.metadata.name_info = name_info;
 
         #[cfg(feature = "picture")]
         if !draw_group.is_empty() {
@@ -1007,11 +1009,16 @@ fn parse_sheet_metadata(
     Ok((pos, Sheet { name, typ, visible }))
 }
 
-fn parse_lbl(
-    r: &Record<'_>,
-    encoding: &XlsEncoding,
-    biff: Biff,
-) -> Result<(String, (Option<usize>, String)), XlsError> {
+/// A defined name read from a Lbl record.
+struct Lbl {
+    name: String,
+    // The index of the XTI of the sheet that the formula refers to, if any.
+    xti: Option<usize>,
+    formula: String,
+    info: NameInfo,
+}
+
+fn parse_lbl(r: &Record<'_>, encoding: &XlsEncoding, biff: Biff) -> Result<Lbl, XlsError> {
     if r.data.len() < 14 {
         return Err(XlsError::Len {
             typ: "Lbl",
@@ -1019,8 +1026,11 @@ fn parse_lbl(
             found: r.data.len(),
         });
     }
+    let flags = read_u16(r.data);
     let cch = r.data[3] as usize;
     let cce = read_u16(&r.data[4..]) as usize;
+    // The 1-based index of the sheet of a local name, or 0.
+    let itab = read_u16(&r.data[8..]) as usize;
     let mut name = String::with_capacity(cch);
     let name_len = match biff {
         Biff::Biff2 | Biff::Biff3 | Biff::Biff4 | Biff::Biff5 => {
@@ -1041,8 +1051,16 @@ fn parse_lbl(
             found: r.data.len(),
         });
     };
-    let formula = parse_defined_names(rgce, biff)?;
-    Ok((name, formula))
+    let (xti, formula) = parse_defined_names(rgce, biff)?;
+    Ok(Lbl {
+        name,
+        xti,
+        formula,
+        info: NameInfo {
+            scope: itab.checked_sub(1),
+            hidden: flags & 0x0001 != 0,
+        },
+    })
 }
 
 fn parse_extern_sheet(r: &Record<'_>, biff: Biff) -> Vec<Xti> {

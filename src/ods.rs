@@ -26,7 +26,7 @@ use crate::utils::{picture_extension, zip_entry_by_index};
 use crate::utils::{unescape_entity_to_buffer, zip_entry_by_name};
 use crate::vba::VbaProject;
 use crate::{
-    CellErrorType, Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType,
+    CellErrorType, Data, DataType, HeaderRow, Metadata, NameInfo, Range, Reader, Sheet, SheetType,
     SheetVisible, WorkbookProperties, MAX_CELLS,
 };
 use std::marker::PhantomData;
@@ -252,10 +252,13 @@ where
             sheets,
             sheets_metadata,
             defined_names,
+            name_info,
         } = parse_content(zip)?;
         let metadata = Metadata {
             sheets: sheets_metadata,
             names: defined_names,
+            name_info,
+            ..Metadata::default()
         };
 
         Ok(Ods {
@@ -331,6 +334,7 @@ struct Content {
     sheets: BTreeMap<String, (Range<Data>, Range<String>)>,
     sheets_metadata: Vec<Sheet>,
     defined_names: Vec<(String, String)>,
+    name_info: Vec<NameInfo>,
 }
 
 /// Check password protection
@@ -394,6 +398,7 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
     let mut buf = Vec::with_capacity(1024);
     let mut sheets = BTreeMap::new();
     let mut defined_names = Vec::new();
+    let mut name_info = Vec::new();
     let mut sheets_metadata = Vec::new();
     let mut styles = HashMap::new();
     let mut style_name: Option<String> = None;
@@ -428,7 +433,14 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
                     .unwrap_or(SheetVisible::Visible);
                 if let Some(v) = e.raw_attr("table:name")? {
                     let name = decode_attr(v)?;
-                    let (range, formulas) = read_table(&mut reader)?;
+                    let sheet_index = sheets_metadata.len();
+                    let (range, formulas) = read_table(&mut reader, &mut defined_names)?;
+                    // The names read with the table are local to it.
+                    let info = NameInfo {
+                        scope: Some(sheet_index),
+                        hidden: false,
+                    };
+                    name_info.resize(defined_names.len(), info);
                     sheets_metadata.push(Sheet {
                         name: name.clone(),
                         typ: SheetType::WorkSheet,
@@ -438,7 +450,8 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
                 }
             }
             Ok(Event::Start(e)) if e.name() == QName("table:named-expressions") => {
-                defined_names = read_named_expressions(&mut reader)?;
+                defined_names.extend(read_named_expressions(&mut reader)?);
+                name_info.resize(defined_names.len(), NameInfo::default());
             }
             Ok(Event::Eof) => break,
             Err(e) => return Err(OdsError::Xml(e)),
@@ -450,10 +463,15 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
         sheets,
         sheets_metadata,
         defined_names,
+        name_info,
     })
 }
 
-fn read_table<RS>(reader: &mut OdsReader<'_, RS>) -> Result<(Range<Data>, Range<String>), OdsError>
+/// Read a table, and add its local defined names to `defined_names`.
+fn read_table<RS>(
+    reader: &mut OdsReader<'_, RS>,
+    defined_names: &mut Vec<(String, String)>,
+) -> Result<(Range<Data>, Range<String>), OdsError>
 where
     RS: Read + Seek,
 {
@@ -493,6 +511,9 @@ where
                 )?;
                 cols.push(cells.len());
                 rows_repeats.push(capped_repeats);
+            }
+            Ok(Event::Start(e)) if e.name() == QName("table:named-expressions") => {
+                defined_names.extend(read_named_expressions(reader)?);
             }
             Ok(Event::End(e)) if e.name() == QName("table:table") => break,
             Err(e) => return Err(OdsError::Xml(e)),
