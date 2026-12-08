@@ -23,8 +23,8 @@ use crate::utils::{
 };
 use crate::vba::VbaProject;
 use crate::{
-    oleps, sparse_len, Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, Range, Reader,
-    Sheet, SheetType, SheetVisible, WorkbookProperties, MAX_CELLS,
+    oleps, sparse_len, Cell, CellErrorType, Data, DateSystem, Dimensions, HeaderRow, Metadata,
+    Range, Reader, Sheet, SheetType, SheetVisible, WorkbookProperties, MAX_CELLS,
 };
 
 /// An enum for XLS specific errors.
@@ -516,19 +516,7 @@ impl<RS: Read + Seek> Xls<RS> {
     ///
     /// Returns `true` if the workbook uses the 1904 date epoch (used by some older
     /// Mac versions of Excel), or `false` if it uses the standard 1900 date epoch.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use calamine::{open_workbook, Error, Xls};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///     let workbook: Xls<_> = open_workbook("tests/date_1904.xls")?;
-    ///     let is_1904 = workbook.has_1904_epoch();
-    ///     println!("Uses 1904 date system: {}", is_1904);
-    ///     Ok(())
-    /// }
-    /// ```
+    #[deprecated(since = "0.41.0", note = "use `Reader::date_system()` instead")]
     pub fn has_1904_epoch(&self) -> bool {
         self.is_1904
     }
@@ -557,6 +545,10 @@ impl<RS: Read + Seek> Reader<RS> for Xls<RS> {
     /// Parses Workbook stream, no need for the relationships variable
     fn metadata(&self) -> &Metadata {
         &self.metadata
+    }
+
+    fn date_system(&self) -> DateSystem {
+        DateSystem::excel(self.is_1904)
     }
 
     fn worksheet_range(&mut self, name: &str) -> Result<Range<Data>, XlsError> {

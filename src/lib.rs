@@ -434,6 +434,39 @@ pub enum HeaderRow {
     Row(u32),
 }
 
+/// The date system of a workbook.
+///
+/// Spreadsheet applications store dates and times as a number of days since
+/// the epoch of the workbook date system. See [`Reader::date_system()`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum DateSystem {
+    /// The default: Excel's 1900 date system or the ODS null date 1899-12-30.
+    #[default]
+    Default,
+
+    /// The 1904 date system: Excel's 1904 option or the ODS null date
+    /// 1904-01-01.
+    Date1904,
+
+    /// The ODS null date 1900-01-01 (StarCalc 1.0).
+    Date1900,
+
+    /// Any other ODS null date as an ISO 8601 date string.
+    Other(String),
+}
+
+impl DateSystem {
+    // Return the date system of an Excel workbook from its 1904 date flag.
+    pub(crate) fn excel(is_1904: bool) -> Self {
+        if is_1904 {
+            DateSystem::Date1904
+        } else {
+            DateSystem::Default
+        }
+    }
+}
+
 // FIXME `Reader` must only be seek `Seek` for `Xls::xls`. Because of the present API this limits
 // the kinds of readers (other) data in formats can be read from.
 /// A trait to share spreadsheets reader functions across different `FileType`s
@@ -474,6 +507,31 @@ where
     /// currently return an empty range.
     fn worksheet_style(&mut self, _name: &str) -> Result<StyleRange, Self::Error> {
         Ok(StyleRange::empty())
+    }
+
+    /// Get the date system of the workbook.
+    ///
+    /// Spreadsheet applications store dates and times as a number of days
+    /// since the epoch of the workbook date system. Excel workbooks use the
+    /// 1900 date system by default, or the 1904 date system of some older Mac
+    /// versions of Excel. The epoch of an ODS workbook, its null date, can be
+    /// any date.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use calamine::{open_workbook_auto, DateSystem, Error, Reader};
+    ///
+    /// fn main() -> Result<(), Error> {
+    ///     let workbook = open_workbook_auto("tests/date_1904.xlsx")?;
+    ///
+    ///     assert_eq!(workbook.date_system(), DateSystem::Date1904);
+    ///
+    ///     Ok(())
+    /// }
+    /// ```
+    fn date_system(&self) -> DateSystem {
+        DateSystem::Default
     }
 
     /// Get all sheet names of this workbook, in workbook order

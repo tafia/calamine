@@ -26,8 +26,8 @@ use crate::utils::{picture_extension, zip_entry_by_index};
 use crate::utils::{unescape_entity_to_buffer, zip_entry_by_name};
 use crate::vba::VbaProject;
 use crate::{
-    CellErrorType, Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType,
-    SheetVisible, WorkbookProperties, MAX_CELLS,
+    CellErrorType, Data, DataType, DateSystem, HeaderRow, Metadata, Range, Reader, Sheet,
+    SheetType, SheetVisible, WorkbookProperties, MAX_CELLS,
 };
 use std::marker::PhantomData;
 
@@ -191,6 +191,8 @@ impl std::error::Error for OdsError {
 pub struct Ods<RS> {
     sheets: BTreeMap<String, (Range<Data>, Range<String>)>,
     metadata: Metadata,
+    /// Date system, from the null date of the workbook.
+    date_system: DateSystem,
     marker: PhantomData<RS>,
     #[cfg(feature = "picture")]
     pictures: Option<Vec<(String, Vec<u8>)>>,
@@ -252,6 +254,7 @@ where
             sheets,
             sheets_metadata,
             defined_names,
+            date_system,
         } = parse_content(zip)?;
         let metadata = Metadata {
             sheets: sheets_metadata,
@@ -261,6 +264,7 @@ where
         Ok(Ods {
             marker: PhantomData,
             metadata,
+            date_system,
             sheets,
             #[cfg(feature = "picture")]
             pictures,
@@ -282,6 +286,10 @@ where
     /// Read sheets from workbook.xml and get their corresponding path from relationships
     fn metadata(&self) -> &Metadata {
         &self.metadata
+    }
+
+    fn date_system(&self) -> DateSystem {
+        self.date_system.clone()
     }
 
     /// Read worksheet data in corresponding worksheet path
@@ -331,6 +339,7 @@ struct Content {
     sheets: BTreeMap<String, (Range<Data>, Range<String>)>,
     sheets_metadata: Vec<Sheet>,
     defined_names: Vec<(String, String)>,
+    date_system: DateSystem,
 }
 
 /// Check password protection
@@ -394,6 +403,7 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
     let mut buf = Vec::with_capacity(1024);
     let mut sheets = BTreeMap::new();
     let mut defined_names = Vec::new();
+    let mut date_system = DateSystem::Default;
     let mut sheets_metadata = Vec::new();
     let mut styles = HashMap::new();
     let mut style_name: Option<String> = None;
@@ -416,6 +426,11 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
                     None => SheetVisible::Visible,
                 };
                 styles.insert(style_name.clone(), visible);
+            }
+            Ok(Event::Start(e)) if e.name() == QName("table:null-date") => {
+                if let Some(date) = e.raw_attr("table:date-value")? {
+                    date_system = null_date_system(&decode_attr(date)?);
+                }
             }
             Ok(Event::Start(e)) if e.name() == QName("table:table") => {
                 let visible = styles
@@ -450,7 +465,19 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
         sheets,
         sheets_metadata,
         defined_names,
+        date_system,
     })
+}
+
+/// Get the date system for the null date of a workbook, the date with the
+/// value 0.
+fn null_date_system(null_date: &str) -> DateSystem {
+    match null_date {
+        "1899-12-30" => DateSystem::Default,
+        "1904-01-01" => DateSystem::Date1904,
+        "1900-01-01" => DateSystem::Date1900,
+        _ => DateSystem::Other(null_date.to_string()),
+    }
 }
 
 fn read_table<RS>(reader: &mut OdsReader<'_, RS>) -> Result<(Range<Data>, Range<String>), OdsError>
@@ -1019,5 +1046,23 @@ fn read_pictures<RS: Read + Seek>(
         Ok(None)
     } else {
         Ok(Some(pics))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_null_date_system() {
+        // Test that the null date of a workbook is read as the matching date
+        // system, and that any other null date is kept as it is.
+        assert_eq!(null_date_system("1899-12-30"), DateSystem::Default);
+        assert_eq!(null_date_system("1904-01-01"), DateSystem::Date1904);
+        assert_eq!(null_date_system("1900-01-01"), DateSystem::Date1900);
+        assert_eq!(
+            null_date_system("1950-06-15"),
+            DateSystem::Other("1950-06-15".to_string())
+        );
     }
 }
