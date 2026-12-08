@@ -321,30 +321,6 @@ impl<RS: Read + Seek> Xls<RS> {
         Ok(xls)
     }
 
-    /// Gets the worksheet merge cell dimensions
-    #[doc(hidden)]
-    #[deprecated(
-        since = "0.36.0",
-        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
-    )]
-    pub fn worksheet_merge_cells(&self, name: &str) -> Option<Vec<Dimensions>> {
-        self.sheets.get(name).map(|r| r.merge_cells.clone())
-    }
-
-    /// Get the nth worksheet. Shortcut for getting the nth
-    /// sheet name, then the corresponding worksheet.
-    #[doc(hidden)]
-    #[deprecated(
-        since = "0.36.0",
-        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
-    )]
-    pub fn worksheet_merge_cells_at(&self, n: usize) -> Option<Vec<Dimensions>> {
-        let sheet = self.metadata().sheets.get(n)?;
-
-        #[allow(deprecated)]
-        self.worksheet_merge_cells(&sheet.name)
-    }
-
     /// Get the workbook document properties.
     ///
     /// Read the document properties, such as the creator, title, application
