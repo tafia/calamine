@@ -38,6 +38,7 @@ use crate::{
     Cell, CellErrorType, Data, Dimensions, HeaderRow, Metadata, Range, Reader, ReaderRef, Sheet,
     SheetType, SheetVisible, Table, WorkbookProperties, MAX_CELLS,
 };
+use cells_reader::CellMetadata;
 pub use cells_reader::{
     XlsxCellFormula, XlsxCellFormulaMetadataRecord, XlsxCellReader, XlsxFormulaMetadata,
 };
@@ -318,6 +319,8 @@ pub struct Xlsx<RS> {
     options: XlsxOptions,
     /// Lookup table from a part path to its zip entry.
     zip_path_cache: ZipPathCache,
+    /// Cell metadata for dynamic array formulas and errors stored as rich values.
+    cell_metadata: CellMetadata,
 }
 
 /// Xlsx reader options
@@ -835,6 +838,225 @@ impl<RS: Read + Seek> Xlsx<RS> {
             }
         }
         Ok(relationships)
+    }
+
+    // Return the path of the workbook part whose relationship type ends with
+    // `rel_type`.
+    fn workbook_part_path(
+        &self,
+        relationships: &HashMap<String, (String, String)>,
+        rel_type: &str,
+    ) -> Option<String> {
+        let (target, _) = relationships
+            .values()
+            .find(|(_, typ)| typ.ends_with(rel_type))?;
+        Some(match target.strip_prefix('/') {
+            Some(path) => path.to_string(),
+            None => format!("{}{target}", self.xl_path),
+        })
+    }
+
+    // Read the cell metadata, which marks dynamic array formulas and errors
+    // stored as rich values. Cells refer to it with their 1-based `cm` and `vm`
+    // attributes.
+    fn read_cell_metadata(
+        &mut self,
+        relationships: &HashMap<String, (String, String)>,
+    ) -> Result<(), XlsxError> {
+        let Some(path) = self.workbook_part_path(relationships, "/sheetMetadata") else {
+            return Ok(());
+        };
+        let mut xml = match xml_reader(&mut self.zip, &path, &self.zip_path_cache) {
+            None => return Ok(()),
+            Some(x) => x?,
+        };
+
+        // A metadata record refers to its type with a 1-based index, and to a
+        // block of the future metadata of that type with a 0-based index.
+        let mut types = Vec::new();
+        let mut dynamic_array_blocks = Vec::new();
+        let mut rich_value_blocks = Vec::new();
+        // The rich value index of each value metadata record.
+        let mut value_records = Vec::new();
+        let mut section = MetadataSection::Other;
+        let mut buf = Vec::with_capacity(1024);
+        loop {
+            buf.clear();
+            match xml.read_event_into(&mut buf) {
+                Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                    "metadataType" => types.push(MetadataSection::future(e.raw_attr("name")?)),
+                    "futureMetadata" => section = MetadataSection::future(e.raw_attr("name")?),
+                    "cellMetadata" => section = MetadataSection::CellRecords,
+                    "valueMetadata" => section = MetadataSection::ValueRecords,
+                    "bk" => match section {
+                        MetadataSection::DynamicArrayBlocks => dynamic_array_blocks.push(false),
+                        MetadataSection::RichValueBlocks => rich_value_blocks.push(None),
+                        MetadataSection::CellRecords => {
+                            self.cell_metadata.dynamic_arrays.push(false);
+                        }
+                        MetadataSection::ValueRecords => value_records.push(None),
+                        MetadataSection::Other => (),
+                    },
+                    "dynamicArrayProperties" if section == MetadataSection::DynamicArrayBlocks => {
+                        if let Some(block) = dynamic_array_blocks.last_mut() {
+                            *block = matches!(e.raw_attr("fDynamic")?, Some("1" | "true"));
+                        }
+                    }
+                    "rvb" if section == MetadataSection::RichValueBlocks => {
+                        if let Some(block) = rich_value_blocks.last_mut() {
+                            *block = e.raw_attr("i")?.and_then(|i| i.parse::<usize>().ok());
+                        }
+                    }
+                    "rc" => {
+                        let (type_attr, block_attr) = get_attrs!(e, "t" => t, "v" => v)?;
+                        let typ = type_attr
+                            .and_then(|t| t.parse::<usize>().ok())
+                            .and_then(|t| t.checked_sub(1))
+                            .and_then(|t| types.get(t).copied());
+                        let Some(block) = block_attr.and_then(|v| v.parse::<usize>().ok()) else {
+                            continue;
+                        };
+                        match (section, typ) {
+                            (
+                                MetadataSection::CellRecords,
+                                Some(MetadataSection::DynamicArrayBlocks),
+                            ) => {
+                                let record = self.cell_metadata.dynamic_arrays.last_mut();
+                                if let (Some(record), Some(true)) =
+                                    (record, dynamic_array_blocks.get(block))
+                                {
+                                    *record = true;
+                                }
+                            }
+                            (
+                                MetadataSection::ValueRecords,
+                                Some(MetadataSection::RichValueBlocks),
+                            ) => {
+                                if let Some(record) = value_records.last_mut() {
+                                    *record = rich_value_blocks.get(block).copied().flatten();
+                                }
+                            }
+                            _ => (),
+                        }
+                    }
+                    _ => (),
+                },
+                Ok(Event::End(e)) => match e.local_name().as_ref() {
+                    "futureMetadata" | "cellMetadata" | "valueMetadata" => {
+                        section = MetadataSection::Other;
+                    }
+                    "metadata" => break,
+                    _ => (),
+                },
+                Ok(Event::Eof) => return Err(XlsxError::XmlEof("metadata")),
+                Err(e) => return Err(XlsxError::Xml(e)),
+                _ => (),
+            }
+        }
+        drop(xml);
+
+        if value_records.iter().any(Option::is_some) {
+            let errors = self.read_rich_value_errors(relationships)?;
+            for (index, rich_value) in value_records.into_iter().enumerate() {
+                if let Some(error) = rich_value.and_then(|rich_value| errors.get(&rich_value)) {
+                    self.cell_metadata
+                        .rich_errors
+                        .insert(index + 1, error.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // Read the errors stored as rich values, by rich value index.
+    fn read_rich_value_errors(
+        &mut self,
+        relationships: &HashMap<String, (String, String)>,
+    ) -> Result<HashMap<usize, CellErrorType>, XlsxError> {
+        let mut errors = HashMap::new();
+        let (Some(structures_path), Some(values_path)) = (
+            self.workbook_part_path(relationships, "/rdRichValueStructure"),
+            self.workbook_part_path(relationships, "/rdRichValue"),
+        ) else {
+            return Ok(errors);
+        };
+
+        // The position of the error type key in each rich value structure, for
+        // the structures of errors.
+        let mut error_type_keys = Vec::new();
+        let mut buf = Vec::with_capacity(1024);
+        {
+            let mut xml = match xml_reader(&mut self.zip, &structures_path, &self.zip_path_cache) {
+                None => return Ok(errors),
+                Some(x) => x?,
+            };
+            let mut is_error = false;
+            let mut key_count = 0usize;
+            let mut error_type_key = None;
+            loop {
+                buf.clear();
+                match xml.read_event_into(&mut buf) {
+                    Ok(Event::Start(e)) if e.local_name().as_ref() == "s" => {
+                        is_error = e.raw_attr("t")? == Some("_error");
+                        key_count = 0;
+                        error_type_key = None;
+                    }
+                    Ok(Event::Start(e)) if e.local_name().as_ref() == "k" => {
+                        if is_error && e.raw_attr("n")? == Some("errorType") {
+                            error_type_key = Some(key_count);
+                        }
+                        key_count += 1;
+                    }
+                    Ok(Event::End(e)) if e.local_name().as_ref() == "s" => {
+                        error_type_keys.push(error_type_key);
+                    }
+                    Ok(Event::End(e)) if e.local_name().as_ref() == "rvStructures" => break,
+                    Ok(Event::Eof) => return Err(XlsxError::XmlEof("rvStructures")),
+                    Err(e) => return Err(XlsxError::Xml(e)),
+                    _ => (),
+                }
+            }
+        }
+        if error_type_keys.iter().all(Option::is_none) {
+            return Ok(errors);
+        }
+
+        let mut xml = match xml_reader(&mut self.zip, &values_path, &self.zip_path_cache) {
+            None => return Ok(errors),
+            Some(x) => x?,
+        };
+        let mut rich_value = 0;
+        let mut value_count = 0usize;
+        let mut error_type_key = None;
+        let mut is_error_type = false;
+        loop {
+            buf.clear();
+            match xml.read_event_into(&mut buf) {
+                Ok(Event::Start(e)) if e.local_name().as_ref() == "rv" => {
+                    error_type_key = e
+                        .raw_attr("s")?
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .and_then(|s| error_type_keys.get(s).copied().flatten());
+                    value_count = 0;
+                }
+                Ok(Event::Start(e)) if e.local_name().as_ref() == "v" => {
+                    is_error_type = error_type_key == Some(value_count);
+                    value_count += 1;
+                }
+                Ok(Event::Text(t)) if is_error_type => {
+                    if let Some(error) = rich_value_error(&t.xml10_content()) {
+                        errors.insert(rich_value, error);
+                    }
+                }
+                Ok(Event::End(e)) if e.local_name().as_ref() == "v" => is_error_type = false,
+                Ok(Event::End(e)) if e.local_name().as_ref() == "rv" => rich_value += 1,
+                Ok(Event::End(e)) if e.local_name().as_ref() == "rvData" => break,
+                Ok(Event::Eof) => return Err(XlsxError::XmlEof("rvData")),
+                Err(e) => return Err(XlsxError::Xml(e)),
+                _ => (),
+            }
+        }
+        Ok(errors)
     }
 
     // sheets must be added before this is called!!
@@ -2786,7 +3008,9 @@ impl<RS: Read + Seek> Xlsx<RS> {
         let strings = &self.strings;
         let formats = &self.formats;
         let styles = &self.styles;
-        XlsxCellReader::new(xml, strings, formats, styles, is_1904)
+        let cell_metadata = &self.cell_metadata;
+        Ok(XlsxCellReader::new(xml, strings, formats, styles, is_1904)?
+            .with_cell_metadata(cell_metadata))
     }
 
     /// Get the cell styles for the worksheet with the given name.
@@ -2828,6 +3052,45 @@ impl<RS: Read + Seek> Xlsx<RS> {
     }
 }
 
+// The sections of the cell metadata part.
+#[derive(Clone, Copy, PartialEq)]
+enum MetadataSection {
+    DynamicArrayBlocks,
+    RichValueBlocks,
+    CellRecords,
+    ValueRecords,
+    Other,
+}
+
+impl MetadataSection {
+    // Return the section of the future metadata blocks of a metadata type.
+    fn future(name: Option<&str>) -> Self {
+        match name {
+            Some("XLDAPR") => Self::DynamicArrayBlocks,
+            Some("XLRICHVALUE") => Self::RichValueBlocks,
+            _ => Self::Other,
+        }
+    }
+}
+
+// Return the error of an `_error` rich value from its error type. The error
+// types without a matching error value are read as the cached value of the
+// cell. This includes the errors of external code services, which are shown
+// differently for each service, such as `#PYTHON!` for Python.
+fn rich_value_error(error_type: &str) -> Option<CellErrorType> {
+    match error_type.trim().parse::<u32>().ok()? {
+        4 => Some(CellErrorType::Name),
+        8 => Some(CellErrorType::Spill),
+        9 => Some(CellErrorType::Connect),
+        10 => Some(CellErrorType::Blocked),
+        11 => Some(CellErrorType::Unknown),
+        12 => Some(CellErrorType::Field),
+        13 => Some(CellErrorType::Calc),
+        14 | 17 => Some(CellErrorType::Busy),
+        _ => None,
+    }
+}
+
 impl<RS: Read + Seek> Reader<RS> for Xlsx<RS> {
     type Error = XlsxError;
 
@@ -2853,12 +3116,14 @@ impl<RS: Read + Seek> Reader<RS> for Xlsx<RS> {
             merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
+            cell_metadata: CellMetadata::default(),
         };
         xlsx.read_package_relationships()?;
         xlsx.read_shared_strings()?;
         xlsx.read_styles()?;
         let relationships = xlsx.read_relationships()?;
         xlsx.read_workbook(&relationships)?;
+        xlsx.read_cell_metadata(&relationships)?;
         #[cfg(feature = "picture")]
         xlsx.read_pictures()?;
 
@@ -4663,6 +4928,18 @@ mod tests {
     }
 
     #[test]
+    fn test_rich_value_error_types() {
+        // Test that the error types of errors stored as rich values are read as
+        // their error values, and that the errors of external code services,
+        // which are shown differently for each service, and unknown error types
+        // are left to the cached value of the cell.
+        assert_eq!(rich_value_error("8"), Some(CellErrorType::Spill));
+        assert_eq!(rich_value_error("13"), Some(CellErrorType::Calc));
+        assert_eq!(rich_value_error("18"), None);
+        assert_eq!(rich_value_error("99"), None);
+    }
+
+    #[test]
     fn test_column_number_to_name() {
         let check = |num, expected: &[u8]| {
             let mut buf = Vec::new();
@@ -5199,6 +5476,7 @@ mod tests {
             merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
+            cell_metadata: CellMetadata::default(),
         };
 
         assert!(xlsx.read_shared_strings().is_ok());
@@ -5252,6 +5530,7 @@ mod tests {
             merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
+            cell_metadata: CellMetadata::default(),
         };
 
         assert!(xlsx.read_styles().is_ok());
