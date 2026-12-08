@@ -2109,6 +2109,9 @@ pub struct Table<T> {
     pub(crate) sheet_name: String,
     pub(crate) columns: Vec<String>,
     pub(crate) data: Range<T>,
+    pub(crate) full_dimensions: Dimensions,
+    pub(crate) has_header_row: bool,
+    pub(crate) has_totals_row: bool,
 }
 impl<T> Table<T> {
     /// Get the name of the table.
@@ -2226,7 +2229,8 @@ impl<T> Table<T> {
     ///
     /// This method returns a reference to the data [`Range`] of the table,
     ///
-    /// Note that the data range excludes the column headers.
+    /// Note that the data range excludes the header row and the totals row of
+    /// the table, if it has them.
     ///
     /// # Examples
     ///
@@ -2263,6 +2267,92 @@ impl<T> Table<T> {
     ///
     pub fn data(&self) -> &Range<T> {
         &self.data
+    }
+
+    /// Get the dimensions of the full table range.
+    ///
+    /// The full table range includes the header row and the totals row of the
+    /// table, if it has them, as well as the data range returned by
+    /// [`Table::data()`].
+    ///
+    /// # Examples
+    ///
+    /// An example of getting the full range of an Excel worksheet Table.
+    ///
+    /// ```
+    /// use calamine::{open_workbook, Dimensions, Error, Xlsx};
+    ///
+    /// fn main() -> Result<(), Error> {
+    ///     let mut workbook: Xlsx<_> = open_workbook("tests/inventory-table.xlsx")?;
+    ///     workbook.load_tables()?;
+    ///     let table = workbook.table_by_name("Table1")?;
+    ///
+    ///     // The table range is A1:C5, including the header row.
+    ///     assert_eq!(table.full_dimensions(), Dimensions::new((0, 0), (4, 2)));
+    ///
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
+    pub fn full_dimensions(&self) -> Dimensions {
+        self.full_dimensions
+    }
+
+    /// Indicates whether the table has a header row.
+    ///
+    /// The header row for a Table displays the column names. It is generally
+    /// on by default.
+    ///
+    /// # Examples
+    ///
+    /// An example of checking whether an Excel worksheet Table has a header
+    /// row.
+    ///
+    /// ```
+    /// use calamine::{open_workbook, Error, Xlsx};
+    ///
+    /// fn main() -> Result<(), Error> {
+    ///     let mut workbook: Xlsx<_> = open_workbook("tests/inventory-table.xlsx")?;
+    ///     workbook.load_tables()?;
+    ///     let table = workbook.table_by_name("Table1")?;
+    ///
+    ///     assert!(table.has_header_row());
+    ///
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
+    pub fn has_header_row(&self) -> bool {
+        self.has_header_row
+    }
+
+    /// Indicates whether the table has a totals row.
+    ///
+    /// The totals row for a Table is displayed below the data and shows a
+    /// summary, such as a sum or an average, of each column. It is generally
+    /// off by default.
+    ///
+    /// # Examples
+    ///
+    /// An example of checking whether an Excel worksheet Table has a totals
+    /// row.
+    ///
+    /// ```
+    /// use calamine::{open_workbook, Error, Xlsx};
+    ///
+    /// fn main() -> Result<(), Error> {
+    ///     let mut workbook: Xlsx<_> = open_workbook("tests/inventory-table.xlsx")?;
+    ///     workbook.load_tables()?;
+    ///     let table = workbook.table_by_name("Table1")?;
+    ///
+    ///     assert!(!table.has_totals_row());
+    ///
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
+    pub fn has_totals_row(&self) -> bool {
+        self.has_totals_row
     }
 }
 

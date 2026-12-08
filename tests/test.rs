@@ -3111,6 +3111,53 @@ fn test_xlsx_table_header_and_totals_rows() {
 }
 
 #[test]
+fn test_xlsx_table_has_header_and_totals_rows() {
+    // Test that a table reports whether it has a header row and a totals row,
+    // and its full range including those rows, also when the table has no
+    // data rows or row counts larger than one. See issue #786.
+    let mut excel: Xlsx<_> = wb("table_header_totals_rows.xlsx");
+    excel.load_tables().unwrap();
+
+    // Table name, header row, totals row, full table range.
+    let test_cases = [
+        ("Table1", true, true, ((0, 0), (4, 0))),
+        ("Table2", true, false, ((0, 0), (0, 0))),
+        ("Table3", true, false, ((0, 0), (1, 0))),
+        ("Table4", true, true, ((0, 0), (1, 0))),
+        ("Table5", true, false, ((0, 0), (1, 0))),
+        ("Table6", false, true, ((0, 0), (1, 0))),
+        ("Table7", false, true, ((0, 0), (4, 0))),
+    ];
+    for (name, has_header_row, has_totals_row, (start, end)) in test_cases {
+        let table = excel.table_by_name(name).unwrap();
+        assert_eq!(table.has_header_row(), has_header_row, "{name}");
+        assert_eq!(table.has_totals_row(), has_totals_row, "{name}");
+        assert_eq!(
+            table.full_dimensions(),
+            Dimensions::new(start, end),
+            "{name}"
+        );
+
+        let table = excel.table_by_name_ref(name).unwrap();
+        assert_eq!(table.has_header_row(), has_header_row, "{name}");
+        assert_eq!(table.has_totals_row(), has_totals_row, "{name}");
+        assert_eq!(
+            table.full_dimensions(),
+            Dimensions::new(start, end),
+            "{name}"
+        );
+    }
+
+    // A table with a header row and without a totals row.
+    let mut excel: Xlsx<_> = wb("inventory-table.xlsx");
+    excel.load_tables().unwrap();
+    let table = excel.table_by_name("Table1").unwrap();
+    assert!(table.has_header_row());
+    assert!(!table.has_totals_row());
+    assert_eq!(table.full_dimensions(), Dimensions::new((0, 0), (4, 2)));
+}
+
+#[test]
 fn test_xlsx_array_formula() {
     // Test that an array formula is returned for every cell of its range, and
     // not only for the top-left cell where it is stored.
