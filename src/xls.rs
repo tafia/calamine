@@ -777,6 +777,23 @@ impl<RS: Read + Seek> Xls<RS> {
                             seen_sheet_bof = true;
                         }
                     }
+                    // The calculation settings of the workbook are repeated in
+                    // each worksheet.
+                    // CalcCount (MS-XLS 2.4.31)
+                    0x000C => {
+                        r.need_len(2, "CalcCount")?;
+                        self.metadata.calc_settings.iterate_count = u32::from(read_u16(r.data));
+                    }
+                    // CalcDelta (MS-XLS 2.4.32)
+                    0x0010 => {
+                        r.need_len(8, "CalcDelta")?;
+                        self.metadata.calc_settings.iterate_delta = read_f64(r.data);
+                    }
+                    // CalcIter (MS-XLS 2.4.33)
+                    0x0011 => {
+                        r.need_len(2, "CalcIter")?;
+                        self.metadata.calc_settings.iterate = read_u16(r.data) != 0;
+                    }
                     // 512: Dimensions
                     0x0200 => {
                         let dimensions = parse_dimensions(r.data)?;

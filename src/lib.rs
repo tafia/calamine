@@ -280,6 +280,8 @@ pub struct Picture {
 /// in the Reader implementations
 #[derive(Debug, Default)]
 pub struct Metadata {
+    /// Iterative calculation settings
+    calc_settings: CalcSettings,
     sheets: Vec<Sheet>,
     /// Map of sheet names/sheet path within zip archive
     names: Vec<(String, String)>,
@@ -422,6 +424,36 @@ pub struct Sheet {
     pub visible: SheetVisible,
 }
 
+/// The iterative calculation settings of a workbook.
+///
+/// Iterative calculation allows formulas with circular references to be
+/// calculated. The formulas are recalculated until the values change by less
+/// than a maximum amount, or until a maximum number of iterations. See
+/// [`Reader::calc_settings()`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct CalcSettings {
+    /// Whether iterative calculation is enabled. The default is `false`.
+    pub iterate: bool,
+
+    /// The maximum number of iterations. The default is 100.
+    pub iterate_count: u32,
+
+    /// The maximum change between iterations. The iterations stop when the
+    /// values change by less than this amount. The default is 0.001.
+    pub iterate_delta: f64,
+}
+
+impl Default for CalcSettings {
+    fn default() -> Self {
+        CalcSettings {
+            iterate: false,
+            iterate_count: 100,
+            iterate_delta: 0.001,
+        }
+    }
+}
+
 /// Row to use as header
 /// By default, the first non-empty row is used as header
 #[derive(Debug, Default, Clone, Copy)]
@@ -509,6 +541,28 @@ where
     fn worksheet_range_at(&mut self, n: usize) -> Option<Result<Range<Data>, Self::Error>> {
         let name = self.sheet_names().get(n)?.to_string();
         Some(self.worksheet_range(&name))
+    }
+
+    /// Get the iterative calculation settings of the workbook.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use calamine::{open_workbook_auto, Error, Reader};
+    ///
+    /// fn main() -> Result<(), Error> {
+    ///     let workbook = open_workbook_auto("tests/workbook_metadata.xlsx")?;
+    ///
+    ///     let calc_settings = workbook.calc_settings();
+    ///     assert!(calc_settings.iterate);
+    ///     assert_eq!(calc_settings.iterate_count, 17);
+    ///     assert_eq!(calc_settings.iterate_delta, 0.0125);
+    ///
+    ///     Ok(())
+    /// }
+    /// ```
+    fn calc_settings(&self) -> CalcSettings {
+        self.metadata().calc_settings
     }
 
     /// Get the raw data of the pictures in a workbook.

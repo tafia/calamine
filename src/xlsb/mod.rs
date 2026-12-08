@@ -579,6 +579,20 @@ impl<RS: Read + Seek> Xlsb<RS> {
                     defined_names.push((name, formula));
                 }
                 0x009D | 0x0225 | 0x018D | 0x0180 | 0x009A | 0x0252 | 0x0229 | 0x009B | 0x0084 => {
+                    if typ == 0x009D {
+                        // BrtCalcProp, the workbook calculation properties.
+                        let len = iter.fill_buffer(&mut buf)?;
+                        if len < 26 {
+                            return Err(XlsbError::Unrecognized {
+                                typ: "BrtCalcProp record length",
+                                val: len.to_string(),
+                            });
+                        }
+                        let calc_settings = &mut self.metadata.calc_settings;
+                        calc_settings.iterate_count = read_u32(&buf[8..12]);
+                        calc_settings.iterate_delta = read_f64(&buf[12..20]);
+                        calc_settings.iterate = read_u16(&buf[24..26]) & 0x0004 != 0;
+                    }
                     // record supposed to happen AFTER BrtNames
                     self.metadata.names = defined_names;
                     return Ok(());
