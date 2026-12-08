@@ -5,10 +5,10 @@
 use calamine::vba::Reference;
 use calamine::Data::{Bool, DateTime, DateTimeIso, DurationIso, Empty, Error, Float, Int, String};
 use calamine::{
-    open_workbook, open_workbook_auto, BorderStyle, Color, DataRef, DataType, Dimensions,
-    ExcelDateTime, ExcelDateTimeType, HeaderRow, HorizontalAlignment, Ods, Range, Reader,
-    ReaderRef, Sheet, SheetType, SheetVisible, TextRotation, UnderlineStyle, VerticalAlignment,
-    Xls, XlsError, Xlsb, Xlsx, XlsxFormulaMetadata,
+    open_workbook, open_workbook_auto, BorderStyle, CalcSettings, Color, DataRef, DataType,
+    Dimensions, ExcelDateTime, ExcelDateTimeType, HeaderRow, HorizontalAlignment, Ods, Range,
+    Reader, ReaderRef, Sheet, SheetType, SheetVisible, TextRotation, UnderlineStyle,
+    VerticalAlignment, Xls, XlsError, Xlsb, Xlsx, XlsxFormulaMetadata,
 };
 use calamine::{CellErrorType::*, Data};
 use std::collections::BTreeSet;
@@ -5153,6 +5153,36 @@ fn test_xlsb_workbook_properties() {
     assert_eq!(props.application.as_deref(), Some("Microsoft Excel"));
     assert_eq!(props.app_version.as_deref(), Some("16.0300"));
     assert_eq!(props.company.as_deref(), Some("SOCIETE GENERALE"));
+}
+
+#[test]
+fn test_all_calc_settings() {
+    // Test that the iterative calculation settings of a workbook are read from
+    // each file format, and that the default settings are returned when
+    // iterative calculation isn't enabled. The xls, xlsx and ods files were
+    // saved by LibreOffice with iterative calculation enabled, 17 steps and a
+    // maximum change of 0.0125. The xlsb file is issues.xlsb with its
+    // calculation properties edited by hand to the same settings. See issue
+    // #790.
+    let test_files = [
+        "workbook_metadata.xls",
+        "workbook_metadata.xlsx",
+        "workbook_metadata.xlsb",
+        "workbook_metadata.ods",
+    ];
+    for test_file in test_files {
+        let workbook = open_workbook_auto(test_path(test_file)).unwrap();
+        let calc_settings = workbook.calc_settings();
+        assert!(calc_settings.iterate, "{test_file}");
+        assert_eq!(calc_settings.iterate_count, 17, "{test_file}");
+        assert_eq!(calc_settings.iterate_delta, 0.0125, "{test_file}");
+    }
+
+    for test_file in ["date.xls", "date.xlsx", "date.xlsb", "date.ods"] {
+        let workbook = open_workbook_auto(test_path(test_file)).unwrap();
+        let calc_settings = workbook.calc_settings();
+        assert_eq!(calc_settings, CalcSettings::default(), "{test_file}");
+    }
 }
 
 #[test]

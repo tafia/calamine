@@ -26,8 +26,8 @@ use crate::utils::{picture_extension, zip_entry_by_index};
 use crate::utils::{unescape_entity_to_buffer, zip_entry_by_name};
 use crate::vba::VbaProject;
 use crate::{
-    CellErrorType, Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet, SheetType,
-    SheetVisible, WorkbookProperties, MAX_CELLS,
+    CalcSettings, CellErrorType, Data, DataType, HeaderRow, Metadata, Range, Reader, Sheet,
+    SheetType, SheetVisible, WorkbookProperties, MAX_CELLS,
 };
 use std::marker::PhantomData;
 
@@ -249,11 +249,13 @@ where
         let meta_xml = read_meta_xml(&mut zip);
 
         let Content {
+            calc_settings,
             sheets,
             sheets_metadata,
             defined_names,
         } = parse_content(zip)?;
         let metadata = Metadata {
+            calc_settings,
             sheets: sheets_metadata,
             names: defined_names,
         };
@@ -328,6 +330,7 @@ where
 }
 
 struct Content {
+    calc_settings: CalcSettings,
     sheets: BTreeMap<String, (Range<Data>, Range<String>)>,
     sheets_metadata: Vec<Sheet>,
     defined_names: Vec<(String, String)>,
@@ -392,6 +395,7 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
         Err(e) => return Err(OdsError::Zip(e)),
     };
     let mut buf = Vec::with_capacity(1024);
+    let mut calc_settings = CalcSettings::default();
     let mut sheets = BTreeMap::new();
     let mut defined_names = Vec::new();
     let mut sheets_metadata = Vec::new();
@@ -401,6 +405,21 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) if e.name() == QName("style:style") => {
                 style_name = e.raw_attr("style:name")?.map(decode_attr).transpose()?;
+            }
+            Ok(Event::Start(e)) if e.name() == QName("table:iteration") => {
+                let (status, steps, maximum_difference) = get_attrs!(
+                    e,
+                    "table:status" => status,
+                    "table:steps" => steps,
+                    "table:maximum-difference" => maximum_difference
+                )?;
+                calc_settings.iterate = status == Some("enable");
+                if let Some(steps) = steps.and_then(|steps| steps.parse().ok()) {
+                    calc_settings.iterate_count = steps;
+                }
+                if let Some(difference) = maximum_difference.and_then(|diff| diff.parse().ok()) {
+                    calc_settings.iterate_delta = difference;
+                }
             }
             Ok(Event::Start(e))
                 if style_name.is_some() && e.name() == QName("style:table-properties") =>
@@ -447,6 +466,7 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
         buf.clear();
     }
     Ok(Content {
+        calc_settings,
         sheets,
         sheets_metadata,
         defined_names,

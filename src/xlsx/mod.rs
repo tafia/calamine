@@ -727,6 +727,24 @@ impl<RS: Read + Seek> Xlsx<RS> {
                         defined_names.push((name, value));
                     }
                 }
+                Ok(Event::Start(e)) if e.local_name().as_ref() == "calcPr" => {
+                    let (iterate, count, delta) = get_attrs!(
+                        e,
+                        "iterate" => iterate,
+                        "iterateCount" => count,
+                        "iterateDelta" => delta
+                    )?;
+                    let calc_settings = &mut self.metadata.calc_settings;
+                    if let Some(iterate) = iterate {
+                        calc_settings.iterate = iterate == "1" || iterate == "true";
+                    }
+                    if let Some(count) = count.and_then(|count| count.parse().ok()) {
+                        calc_settings.iterate_count = count;
+                    }
+                    if let Some(delta) = delta.and_then(|delta| delta.parse().ok()) {
+                        calc_settings.iterate_delta = delta;
+                    }
+                }
                 Ok(Event::End(e)) if e.local_name().as_ref() == "workbook" => break,
                 Ok(Event::Eof) => return Err(XlsxError::XmlEof("workbook")),
                 Err(e) => return Err(XlsxError::Xml(e)),
