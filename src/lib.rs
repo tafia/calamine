@@ -567,7 +567,7 @@ where
     ///     for (row, col, formula) in formulas.used_cells() {
     ///         let row = start_row + row as u32;
     ///         let col = start_col + col as u32;
-    ///         let value = values.get_value((row,col)).unwrap_or(&Data::Empty);
+    ///         let value = values.get_value((row, col)).unwrap_or(&Data::Empty);
     ///         println!("({row}, {col}): {formula} = {value}");
     ///     }
     /// #     Ok(())

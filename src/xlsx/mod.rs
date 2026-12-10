@@ -1519,9 +1519,9 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///
     /// # Examples
     ///
-    /// An example of reading the cached source data of a
-    /// pivot table named "PivotTable1" on the worksheet "PivotSheet1". Only the
-    /// first two rows are printed: the field names row and the first data row.
+    /// An example of reading the cached source data of a pivot table named
+    /// "PivotTable1" on the worksheet "PivotSheet1". Only the first two rows
+    /// are printed: the field names row and the first data row.
     ///
     /// ```
     /// # use calamine::{open_workbook, Error, Xlsx};

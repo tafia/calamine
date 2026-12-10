@@ -787,7 +787,7 @@ pub trait DataType {
     /// ```
     ///
     /// Output:
-    /// ``` text
+    /// ```text
     /// 2021-01-01 00:00:00
     /// ```
     ///
@@ -979,7 +979,7 @@ impl ExcelDateTime {
     ///
     /// Output:
     ///
-    /// ``` text
+    /// ```text
     /// (0, 0) is_datetime() = true
     /// (1, 0) is_datetime() = true
     /// (2, 0) is_datetime() = false
@@ -992,7 +992,7 @@ impl ExcelDateTime {
     /// Get the raw Excel serial value.
     ///
     /// Datetimes in Excel are serial dates with days counted from an epoch
-    /// (usually 1900-01-01) and where the time is a percentage/decimal of the
+    /// (usually 1900-01-01) and where the time is the fractional part of the
     /// milliseconds in the day. This method returns that underlying f64 serial
     /// value unchanged for datetimes and durations alike.
     ///
