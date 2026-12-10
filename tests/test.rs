@@ -2260,6 +2260,16 @@ fn test_xls_merge_cells() {
 }
 
 #[test]
+fn test_xls_merge_cells_truncated_record() {
+    // Test a MergeCells record whose count exceeds its body returns an error
+    // through the public workbook-opening API instead of panicking.
+    // The fixture is merge_cells.xls with the count changed from 3 to 65535
+    // while keeping the 26-byte record body unchanged. See issue #847.
+    let result = open_workbook_auto(test_path("merge_cells_truncated.xls"));
+    assert!(result.is_err());
+}
+
+#[test]
 fn test_xls_merge_cells_by_sheet_name() {
     // Test that merged cells are read by sheet name.
     let excel: Xls<_> = wb("merge_cells.xls");
