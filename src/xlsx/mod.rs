@@ -1416,7 +1416,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///
     /// # Examples
     ///
-    /// An example of listing the pivot tables ina workbook by worksheet name
+    /// An example of listing the pivot tables in a workbook by worksheet name
     /// and pivot table name.
     ///
     /// ```
@@ -1519,8 +1519,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///
     /// # Examples
     ///
-    /// An example of retrieving pivot data for a Pivot Table named PivotTable1
-    /// on sheet PivotSheet1. An example of reading the cached source data of a
+    /// An example of reading the cached source data of a
     /// pivot table named "PivotTable1" on the worksheet "PivotSheet1". Only the
     /// first two rows are printed: the field names row and the first data row.
     ///
@@ -1778,7 +1777,6 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///             println!("    {dimensions:?}");
     ///         }
     ///     }
-    ///
     ///     Ok(())
     /// }
     ///
@@ -1799,7 +1797,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// Sheet2:
     ///     Dimensions { start: (0, 0), end: (3, 0) }
     ///     Dimensions { start: (2, 2), end: (3, 3) }
-    ///     Dimensions { start: (0, 5), end: ///(3, 7) }
+    ///     Dimensions { start: (0, 5), end: (3, 7) }
     ///     Dimensions { start: (0, 1), end: (1, 1) }
     ///     Dimensions { start: (0, 2), end: (1, 3) }
     ///     Dimensions { start: (0, 4), end: (1, 4) }
@@ -1831,7 +1829,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// using the `Xlsx::load_tables()` method. Once the tables have been loaded
     /// the following methods can be used to extract and work with individual
     /// tables:
-    //////
+    ///
     /// - [`Xlsx::table_by_name()`].
     /// - [`Xlsx::table_by_name_ref()`].
     /// - [`Xlsx::table_names()`].
@@ -1843,7 +1841,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// # Errors
     ///
     /// - [`XlsxError::XmlAttr`].
-    /// - [`XlsxError::XmlEof`].///
+    /// - [`XlsxError::XmlEof`].
     /// - [`XlsxError::Xml`].
     ///
     /// # Examples

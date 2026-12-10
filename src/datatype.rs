@@ -646,7 +646,7 @@ pub trait DataType {
     /// interpreted as a serial datetime). For ISO 8601 string cells, as read
     /// from ODS files, it parses the string as a datetime, a time or a
     /// duration. Returns `None` for other cell types or if the value can't
-    /// be converted
+    /// be converted.
     ///
     /// This method is only available when the `chrono` feature is enabled.
     ///

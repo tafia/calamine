@@ -570,7 +570,7 @@ where
     ///         let value = values.get_value((row,col)).unwrap_or(&Data::Empty);
     ///         println!("({row}, {col}): {formula} = {value}");
     ///     }
-    /// #    Ok(())
+    /// #     Ok(())
     /// # }
     /// #
     /// ```
