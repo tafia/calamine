@@ -1520,14 +1520,14 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// # Examples
     ///
     /// An example of reading the cached source data of a pivot table named
-    /// "PivotTable1" on the worksheet "PivotSheet1". Only the first two rows
-    /// are printed: the field names row and the first data row.
+    /// "PivotTable1" on the worksheet "PivotSheet1". The first rows contains
+    /// the field names of the pivot cache.
     ///
     /// ```
     /// # use calamine::{open_workbook, Error, Xlsx};
     /// #
     /// # fn main() -> Result<(), Error> {
-    ///     let path = "tests/pivots.xlsx";
+    ///     let path = "tests/pivots_simple.xlsx";
     ///
     ///     // Open the workbook.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
@@ -1537,19 +1537,21 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///
     ///     // Get the Pivot Table data by referencing the pivot table name and
     ///     // the worksheet it resides.
-    ///     for row in workbook.pivot_table_data(&pivot_tables, "PivotSheet1", "PivotTable1")? {
+    ///     for row in workbook
+    ///         .pivot_table_data(&pivot_tables, "PivotSheet1", "PivotTable1")?
+    ///         .take(2)
+    ///     {
     ///         let row = row?;
     ///         println!("{row:?}");
     ///     }
-    ///
     /// #     Ok(())
     /// # }
     /// ```
     ///
     /// Output:
     /// ```text
-    /// [String("Id"), String("Name"), String("Category"), String("Value"), String("Size"), String("Date"), String("Value / Size"), String ("IsBlue"), String("Null"), String("Misc")]
-    /// [Int(1), String("a"), String("blue"), Int(10), Float(1.78), DatTimeIso("2024-11-01-T00:00:00"), Float(5.617977529089887), Bool(true), Empty, Empty]
+    /// [String("Fruit"), String("Region"), String("Sales")]
+    /// [String("Apple"), String("East"), Int(50)]
     /// ```
     pub fn pivot_table_data(
         &'_ mut self,
