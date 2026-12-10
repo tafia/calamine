@@ -2,12 +2,12 @@
 //!
 //! Run the example like this:
 //!
-//! ``` text
+//! ```text
 //! $ cargo run -q --example read_formulas
 //! ```
 //!
-//! The sample file `test/formulas.issue.xlsx` contains three formula cells.
-//! The `worksheet_formula()` method returns the formula text of ech cell,
+//! The sample file `tests/formulas.issue.xlsx` contains three formula cells.
+//! The `worksheet_formula()` method returns the formula text of each cell,
 //! while `worksheet_range()` returns the values that were calculated for the
 //! formulas when the file was last saved (the "cached" values).
 //!

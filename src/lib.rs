@@ -477,10 +477,10 @@ where
     /// #
     /// # fn main() -> Result<(), Error> {
     ///     let path = "tests/vba.xlsm";
-    ///     
+    ///
     ///     // Open the workbook.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
-    ///     
+    ///
     ///     // Extract the VBA project, if any.
     ///     let Some(vba) = workbook.vba_project()? else {
     ///         println!("No VBA project in {path}.");
@@ -516,7 +516,7 @@ where
 
     /// Get the formulas in a worksheet by name.
     ///
-    /// The method return a [`Range`] of strings with one string per formula
+    /// The method returns a [`Range`] of strings with one string per formula
     /// cell, as the formula is written in the Excel formula bar but without the
     /// leading `=`. Cells without a formula are empty strings in the range.
     /// Shared and array formulas are resolved to a per-cell formula.
@@ -554,14 +554,14 @@ where
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
     ///
     ///     // Read the formulas of the worksheet, and also the cell values
-    ///     // that were calculated for them when the file was lasted saved.
+    ///     // that were calculated for them when the file was last saved.
     ///     let formulas = workbook.worksheet_formula("Sheet1")?;
     ///     let values = workbook.worksheet_range("Sheet1")?;
     ///
-    ///     // The positions return by used_cells() are relative to the
+    ///     // The positions returned by used_cells() are relative to the
     ///     // start of the range, so add the range start to get absolute
     ///     // cell positions.
-    ///     let (start_row, start_col) = formulas.start().unwrap_or((0,0));
+    ///     let (start_row, start_col) = formulas.start().unwrap_or((0, 0));
     ///
     ///     // Print the formulas together with their cached values.
     ///     for (row, col, formula) in formulas.used_cells() {
@@ -616,7 +616,7 @@ where
     /// Get the metadata of all the sheets in the workbook, in workbook order.
     ///
     /// This method returns a slice of [`Sheet`] structs with the name, the
-    /// type ([`SheetType`]): worksheet, chartsheet, etc.) and the visibility
+    /// type ([`SheetType`])(worksheet, chartsheet, etc.) and the visibility
     /// ([`SheetVisible`]: visible, hidden, or "very" hidden) of each sheet.
     /// Unlike [`sheet_names()`](Reader::sheet_names), which returns the names
     /// only, this includes hidden sheets and non-worksheet sheets such as
@@ -629,8 +629,8 @@ where
     /// ```
     /// # use calamine::{open_workbook, Error, Reader, Xlsx};
     /// #
-    /// # fn main() -> Result<(), Error>{
-    ///    let path = "tests/any_sheets.xlsx";
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/any_sheets.xlsx";
     ///
     ///     // Open the workbook.
     ///     let workbook: Xlsx<_> = open_workbook(path)?;
@@ -687,7 +687,7 @@ where
     ///     let mut defined_names = workbook.defined_names().to_vec();
     ///     defined_names.sort();
     ///
-    ///     //Print each defined name and the reference it points to.
+    ///     // Print each defined name and the reference it points to.
     ///     for (name, formula) in &defined_names {
     ///         println!("{name} = {formula}");
     ///     }
@@ -699,8 +699,8 @@ where
     ///
     /// ```text
     /// MyBrokenRange = Sheet1!#REF!
-    /// MyDatatypes = datatypes!$A$1:$A$6
-    /// Onerange = Sheet1!$A$1
+    /// MyDataTypes = datatypes!$A$1:$A$6
+    /// OneRange = Sheet1!$A$1
     /// ```
     ///
     fn defined_names(&self) -> &[(String, String)] {

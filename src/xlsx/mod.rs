@@ -1407,10 +1407,10 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// # Errors
     ///
     /// - [`XlsxError::Xml`] if the pivot table metadata XML cannot be parsed.
-    /// - [`XlsxError::XmlEof`] if themetadata XML is truncated.
+    /// - [`XlsxError::XmlEof`] if the metadata XML is truncated.
     /// - [`XlsxError::FileNotFound`] if a referenced pivot table part is
     ///   missing from the workbook.
-    /// - [`XlsxError::Unexpected`] if the pivot table metadata is strucurally
+    /// - [`XlsxError::Unexpected`] if the pivot table metadata is structurally
     ///   inconsistent, such as duplicate or missing pivot cache relationships,
     ///   or a pivot table without a name.
     ///
@@ -1425,13 +1425,13 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// # fn main() -> Result<(), Error> {
     ///     let path = "tests/pivots.xlsx";
     ///
-    ///     //Open the workbook.
+    ///     // Open the workbook.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
     ///
     ///     // Get the pivot table metadata.
     ///     let pivot_tables = workbook.pivot_tables()?;
     ///
-    ///     //List the pivot tables by worksheet name and pivot table name.
+    ///     // List the pivot tables by worksheet name and pivot table name.
     ///     let mut names_and_sheets = pivot_tables.get_pivot_tables_by_name_and_sheet();
     ///     names_and_sheets.sort();
     ///
@@ -1440,7 +1440,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///     }
     /// #     Ok(())
     /// # }
-    ///```
+    /// ```
     ///
     /// Output:
     ///
@@ -1492,7 +1492,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// Get an iterator over a pivot table's cached data.
     ///
     /// Excel stores the source data of a pivot table in a "pivot cache"
-    /// within the workbook. this method returns a `PivotCacheIter` iterator
+    /// within the workbook. This method returns a `PivotCacheIter` iterator
     /// over the rows of that cache. The first row returned contains the field
     /// names of the pivot cache and the subsequent rows contain the source
     /// data as [`Data`] values.
@@ -1536,11 +1536,10 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///     // Must retrieve necessary metadata before reading Pivot Table data.
     ///     let pivot_tables = workbook.pivot_tables()?;
     ///
-    ///    // Get the Pivot Table data by referencing the pivot table name and
-    ///    //the worksheet it resides.
-    ///     for row in workbook.pivot_table_data(&pivot_tables, "PivotSheet1",
-    ///         "PivotTable1")? {
-    ///             let row = row?;
+    ///     // Get the Pivot Table data by referencing the pivot table name and
+    ///     // the worksheet it resides.
+    ///     for row in workbook.pivot_table_data(&pivot_tables, "PivotSheet1", "PivotTable1")? {
+    ///         let row = row?;
     ///         println!("{row:?}");
     ///     }
     ///
@@ -1549,7 +1548,6 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     ///
     /// Output:
-    ///
     /// ```text
     /// [String("Id"), String("Name"), String("Category"), String("Value"), String("Size"), String("Date"), String("Value / Size"), String ("IsBlue"), String("Null"), String("Misc")]
     /// [Int(1), String("a"), String("blue"), Int(10), Float(1.78), DatTimeIso("2024-11-01-T00:00:00"), Float(5.617977529089887), Bool(true), Empty, Empty]
@@ -1707,7 +1705,6 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     ///
     /// Output:
-    ///
     /// ```text
     /// Sheet1: Dimensions { start: (0, 7), end: (1, 7) }
     /// Sheet1: Dimensions { start: (0, 0), end: (1, 0) }
@@ -1788,8 +1785,6 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     ///
     /// Output:
-    ///
-    ///
     /// ```text
     /// Sheet1:
     ///     Dimensions { start: (0, 7), end: (1, 7) }
@@ -1804,7 +1799,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// Sheet2:
     ///     Dimensions { start: (0, 0), end: (3, 0) }
     ///     Dimensions { start: (2, 2), end: (3, 3) }
-    ///     Dimensions { start: (0, 5), end: (3, 7) }
+    ///     Dimensions { start: (0, 5), end: ///(3, 7) }
     ///     Dimensions { start: (0, 1), end: (1, 1) }
     ///     Dimensions { start: (0, 2), end: (1, 3) }
     ///     Dimensions { start: (0, 4), end: (1, 4) }
@@ -1836,7 +1831,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// using the `Xlsx::load_tables()` method. Once the tables have been loaded
     /// the following methods can be used to extract and work with individual
     /// tables:
-    ///
+    //////
     /// - [`Xlsx::table_by_name()`].
     /// - [`Xlsx::table_by_name_ref()`].
     /// - [`Xlsx::table_names()`].
@@ -1848,7 +1843,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// # Errors
     ///
     /// - [`XlsxError::XmlAttr`].
-    /// - [`XlsxError::XmlEof`].
+    /// - [`XlsxError::XmlEof`].///
     /// - [`XlsxError::Xml`].
     ///
     /// # Examples
@@ -1858,7 +1853,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// spread across 3 worksheets.
     ///
     /// ```
-    /// # use calamine::{open_workbook,Error, Xlsx};
+    /// # use calamine::{open_workbook, Error, Xlsx};
     /// #
     /// # fn main() -> Result<(), Error> {
     ///     let path = "tests/table-multiple.xlsx";
@@ -1870,7 +1865,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///     // of the other table methods.
     ///     workbook.load_tables()?;
     ///
-    ///     //Work with the tables, in this case print the table names.
+    ///     // Work with the tables, in this case print the table names.
     ///     println!("{:?}", workbook.table_names());
     ///
     /// #     Ok(())
@@ -1878,9 +1873,8 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     ///
     /// Output:
-    ///
     /// ```text
-    /// ["Inventory", "Pricing", "Sales_Bob, "Sales_Alice"]
+    /// ["Inventory", "Pricing", "Sales_Bob", "Sales_Alice"]
     /// ```
     ///
     pub fn load_tables(&mut self) -> Result<(), XlsxError> {

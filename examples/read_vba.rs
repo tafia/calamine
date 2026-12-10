@@ -2,11 +2,11 @@
 //!
 //! Run the example like this:
 //!
-//! ``` text
-//!  $ cargo run -q --example read_vba
+//! ```text
+//! $ cargo run -q --example read_vba
 //! ```
 //!
-//! The sample file `test/vba.xlsm` contains a small VBA project with a
+//! The sample file `tests/vba.xlsm` contains a small VBA project with a
 //! module named `testVBA`. The same API also works for XLS and XLSB files.
 
 use calamine::{open_workbook, Reader, Xlsx};
@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
 
-    // List the references fothe VBA project, such as the object libraries that
+    // List the references for the VBA project, such as the object libraries that
     // the macros use.
     println!("References in the VBA project of {path:?}:");
     for reference in vba.get_references() {
@@ -31,10 +31,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // List the modules of the VBA project and print their source code. The
-    // module sources is MBCS encoded in the file and is converted to UTF-8.
+    // module source is MBCS encoded in the file and is converted to UTF-8.
     for name in vba.get_module_names() {
-        println!();
-        println!("Module {name:?}:");
+        println!("\nModule {name:?}:");
         println!("{}", vba.get_module(name)?);
     }
     Ok(())

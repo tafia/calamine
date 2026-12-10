@@ -20,7 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Open the workbook.
     let mut workbook: Xlsx<_> = open_workbook(path)?;
 
-    //Get the name of all the sheets in the workbook.
+    // Get the name of all the sheets in the workbook.
     let sheet_names = workbook.sheet_names();
 
     // Read the merged regions of each worksheet by sheet name. The dimensions
