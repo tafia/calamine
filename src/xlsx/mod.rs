@@ -1388,11 +1388,69 @@ impl<RS: Read + Seek> Xlsx<RS> {
         self.is_1904
     }
 
-    /// Get all Pivot Tables in a workbook.
+    /// Get all metadata for all the pivot tables in a workbook.
     ///
-    /// # Note
+    /// Pivot tables in Excel summarize the data of a source range into a
+    /// grouped and aggregated table. Excel stores a copy of the source data
+    /// with the workbook in a "pivot cache".
     ///
-    /// This function is required before working with Pivot Table Data due to reliance on metadata in `PivotTableRef`.
+    /// This method scans the worksheets of the workbook and returns a
+    /// `PivotTables` collection with one entry per pivot table. It must be
+    /// called before reading pivot table data with
+    /// [`Xlsx::pivot_table_data()`] because the entries hold the internal
+    /// metadata required to locate each pivot table's cache.
+    ///
+    /// Note: pivot table names are unique per worksheet, not per workbook, so
+    /// a pivot table is identified by the combination of its worksheet name
+    /// and a pivot table name.
+    ///
+    /// # Errors
+    ///
+    /// - [`XlsxError::Xml`] if the pivot table metadata XML cannot be parsed.
+    /// - [`XlsxError::XmlEof`] if the metadata XML is truncated.
+    /// - [`XlsxError::FileNotFound`] if a referenced pivot table part is
+    ///   missing from the workbook.
+    /// - [`XlsxError::Unexpected`] if the pivot table metadata is structurally
+    ///   inconsistent, such as duplicate or missing pivot cache relationships,
+    ///   or a pivot table without a name.
+    ///
+    /// # Examples
+    ///
+    /// An example of listing the pivot tables in a workbook by worksheet name
+    /// and pivot table name.
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/pivots.xlsx";
+    ///
+    ///     // Open the workbook.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///
+    ///     // Get the pivot table metadata.
+    ///     let pivot_tables = workbook.pivot_tables()?;
+    ///
+    ///     // List the pivot tables by worksheet name and pivot table name.
+    ///     let mut names_and_sheets = pivot_tables.get_pivot_tables_by_name_and_sheet();
+    ///     names_and_sheets.sort();
+    ///
+    ///     for (sheet_name, pivot_table_name) in names_and_sheets {
+    ///         println!("{sheet_name}: {pivot_table_name}");
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// PivotSheet1: PivotTable1
+    /// PivotSheet2: PivotTable2
+    /// PivotSheet3: PivotTable1
+    /// PivotSheet4: PivotTable5
+    /// PivotSheet4: PivotTable6
+    /// ```
     pub fn pivot_tables(&mut self) -> Result<PivotTables, XlsxError>
     where
         RS: Read + Seek,
@@ -1433,18 +1491,43 @@ impl<RS: Read + Seek> Xlsx<RS> {
 
     /// Get an iterator over a pivot table's cached data.
     ///
-    /// Invalid Pivot Table names will return None.
+    /// Excel stores the source data of a pivot table in a "pivot cache"
+    /// within the workbook. This method returns a `PivotCacheIter` iterator
+    /// over the rows of that cache. The first row returned contains the field
+    /// names of the pivot cache and the subsequent rows contain the source
+    /// data as [`Data`] values.
+    ///
+    /// The pivot table is identified by its worksheet name and pivot table
+    /// name together, since pivot table names are only unique per worksheet.
+    /// The [`Xlsx::pivot_tables()`] method must be called first to obtain the
+    /// `PivotTables` metadata collection.
+    ///
+    /// # Parameters
+    ///
+    /// - `pivot_tables`: The `PivotTables` metadata collection returned by
+    ///   [`Xlsx::pivot_tables()`].
+    /// - `sheet_name`: The name of the worksheet containing the pivot table.
+    /// - `pivot_table_name`: The name of the pivot table.
+    ///
+    /// # Errors
+    ///
+    /// - [`XlsxError::PivotTableNotFound`] if no pivot table with the given
+    ///   name exists on the named worksheet.
+    /// - [`XlsxError::FileNotFound`] if the pivot cache parts are missing
+    ///   from the workbook.
+    /// - [`XlsxError::Xml`] if the pivot cache XML cannot be parsed.
     ///
     /// # Examples
     ///
-    /// An example of retrieving pivot data for a Pivot Table named PivotTable1 on sheet PivotSheet1.
+    /// An example of reading the cached source data of a pivot table named
+    /// "PivotTable1" on the worksheet "PivotSheet1". The first row contains
+    /// the field names of the pivot cache.
     ///
     /// ```
-    /// use calamine::{open_workbook, Error, Xlsx};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///
-    ///     let path = "tests/pivots.xlsx";
+    /// # use calamine::{open_workbook, Error, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/pivots_simple.xlsx";
     ///
     ///     // Open the workbook.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
@@ -1452,15 +1535,25 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///     // Must retrieve necessary metadata before reading Pivot Table data.
     ///     let pivot_tables = workbook.pivot_tables()?;
     ///
-    ///    // Get the Pivot Table data by referencing the pivot table name and the worksheet it resides.
-    ///     for row in workbook.pivot_table_data(&pivot_tables, "PivotSheet1", "PivotTable1")? {
-    ///             // Do something.
+    ///     // Get the Pivot Table data by referencing the pivot table name and
+    ///     // the worksheet it resides.
+    ///     for row in workbook
+    ///         .pivot_table_data(&pivot_tables, "PivotSheet1", "PivotTable1")?
+    ///         .take(2)
+    ///     {
+    ///         let row = row?;
+    ///         println!("{row:?}");
     ///     }
-    ///
-    ///     Ok(())
-    /// }
+    /// #     Ok(())
+    /// # }
     /// ```
     ///
+    /// Output:
+    ///
+    /// ```text
+    /// [String("Fruit"), String("Region"), String("Sales")]
+    /// [String("Apple"), String("East"), Int(50)]
+    /// ```
     pub fn pivot_table_data(
         &'_ mut self,
         pivot_tables: &PivotTables,
@@ -1688,14 +1781,12 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///             println!("    {dimensions:?}");
     ///         }
     ///     }
-    ///
     ///     Ok(())
     /// }
     ///
     /// ```
     ///
     /// Output:
-    ///
     ///
     /// ```text
     /// Sheet1:
@@ -1758,6 +1849,37 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// - [`XlsxError::XmlEof`].
     /// - [`XlsxError::Xml`].
     ///
+    /// # Examples
+    ///
+    /// An example of loading the worksheet tables in an Excel workbook so that
+    /// they can be worked with. The file in this example contains 4 tables
+    /// spread across 3 worksheets.
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/table-multiple.xlsx";
+    ///
+    ///     // Open the workbook.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///
+    ///     // Load the tables in the workbook. This must be called before any
+    ///     // of the other table methods.
+    ///     workbook.load_tables()?;
+    ///
+    ///     // Work with the tables, in this case print the table names.
+    ///     println!("{:?}", workbook.table_names());
+    ///
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// ["Inventory", "Pricing", "Sales_Bob", "Sales_Alice"]
+    /// ```
     ///
     pub fn load_tables(&mut self) -> Result<(), XlsxError> {
         if self.tables.is_none() {

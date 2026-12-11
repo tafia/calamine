@@ -44,6 +44,11 @@ harness = false
 name = "read_picture_data"
 required-features = ["picture"]
 
+# Example that requires the `chrono` feature.
+[[example]]
+name = "read_datetimes"
+required-features = ["chrono"]
+
 [features]
 default = []
 
