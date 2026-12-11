@@ -2817,6 +2817,33 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///     }
     /// }
     /// ```
+    ///
+    /// The number format and stored value are separate. In this [sample workbook],
+    /// A2 contains the text `001`. A3 contains the number `1` with the format
+    /// `000`, which makes it display as `001` in Excel. Use `worksheet_range`
+    /// to read the stored values and `worksheet_style` to inspect that format.
+    ///
+    /// [sample workbook]: https://spreadsheettoapp.ai/examples/xlsx-identifier-display-check.xlsx
+    ///
+    /// ```no_run
+    /// use calamine::{open_workbook, DataType, Reader, Xlsx};
+    ///
+    /// # fn main() -> Result<(), calamine::XlsxError> {
+    /// let mut workbook: Xlsx<_> = open_workbook("xlsx-identifier-display-check.xlsx")?;
+    /// let values = workbook.worksheet_range("Sites")?;
+    /// let styles = workbook.worksheet_style("Sites")?;
+    ///
+    /// let text = values.get_value((1, 0)).and_then(DataType::get_string);
+    /// let number = values.get_value((2, 0)).and_then(DataType::as_f64);
+    /// let format = styles
+    ///     .get((2, 0))
+    ///     .and_then(|style| style.number_format.as_ref());
+    /// assert_eq!(text, Some("001"));
+    /// assert_eq!(number, Some(1.0));
+    /// assert_eq!(format.map(|format| format.format_code.as_str()), Some("000"));
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn worksheet_style(&mut self, name: &str) -> Result<StyleRange, XlsxError> {
         let mut cell_reader = self.worksheet_cells_reader(name)?;
         let mut cells = Vec::new();
