@@ -572,12 +572,11 @@ where
     ///     }
     /// #     Ok(())
     /// # }
-    /// #
     /// ```
     ///
     /// Output:
     ///
-    /// ``` text
+    /// ```text
     /// (0, 0): C1+E5 = 23
     /// (12, 6): SUM(1+1) = 2
     /// (13, 9): IF(OR(Q22="",Q22="United States"),"US","Foreign") = US
@@ -616,8 +615,9 @@ where
     /// Get the metadata of all the sheets in the workbook, in workbook order.
     ///
     /// This method returns a slice of [`Sheet`] structs with the name, the
-    /// type ([`SheetType`])(worksheet, chartsheet, etc.) and the visibility
-    /// ([`SheetVisible`]: visible, hidden, or "very" hidden) of each sheet.
+    /// type, and the visibility of each sheet where:
+    ///     - [`SheetType`] is worksheet, chartsheet, etc.
+    ///     - [`SheetVisible`]is visible, hidden, or "very" hidden.
     /// Unlike [`sheet_names()`](Reader::sheet_names), which returns the names
     /// only, this includes hidden sheets and non-worksheet sheets such as
     /// chartsheets.

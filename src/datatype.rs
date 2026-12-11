@@ -621,6 +621,7 @@ pub trait DataType {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// 2021-01-01
     /// ```
@@ -665,7 +666,7 @@ pub trait DataType {
     ///     // Print out the time.
     ///     if let Some(cell) = range.get_value((0, 0)) {
     ///         if let Some(time) = cell.as_time() {
-    ///             print!("{time}");
+    ///             println!("{time}");
     ///         }
     ///     }
     /// #     Ok(())
@@ -673,6 +674,7 @@ pub trait DataType {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// 00:00:00
     /// ```
@@ -728,6 +730,7 @@ pub trait DataType {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// 918610 seconds
     /// ```
@@ -787,6 +790,7 @@ pub trait DataType {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// 2021-01-01 00:00:00
     /// ```
@@ -850,9 +854,9 @@ impl ExcelDateTime {
     /// Create a new `ExcelDateTime` from an Excel serial value.
     ///
     /// Datetimes in Excel are serial dates with days counted from an epoch
-    /// (usually 1900-01-01) and where the time is a percentage/decimal of the
+    /// (usually 1900-01-01) and where the time is the fractional part of the
     /// milliseconds in the day. Both the date and time are stored in the same
-    /// f64 value. For example, 2025/10/1 12:00:00 is stored as 45943.5.
+    /// f64 value. For example, 2025/10/13 12:00:00 is stored as 45943.5.
     ///
     /// The cell's number format, not the value itself, determines whether the
     /// serial value represents a datetime or a duration/elapsed time. The file
@@ -867,7 +871,7 @@ impl ExcelDateTime {
     ///   ([`ExcelDateTimeType::DateTime`]) or a duration
     ///   ([`ExcelDateTimeType::TimeDelta`]).
     /// - `is_1904`: Whether `value` is relative to the 1904 epoch used by some
-    ///   workbooks , instead of the default 1900 epoch.
+    ///   workbooks instead of the default 1900 epoch.
     ///
     /// # Examples
     ///
@@ -885,11 +889,15 @@ impl ExcelDateTime {
     ///     // Convert to standard date/time components.
     ///     let (year, month, day, _, _, _, _) = excel_datetime.to_ymd_hms_milli();
     ///
-    ///     println!("serial {} is {year}-{month:02}-{day:02}", excel_datetime.as_f64());
+    ///     println!(
+    ///         "serial {} is {year}-{month:02}-{day:02}",
+    ///         excel_datetime.as_f64()
+    ///     );
     /// # }
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// serial 44197 is 2021-01-01
     /// ```
@@ -931,7 +939,10 @@ impl ExcelDateTime {
     ///     // Print whether each cell is a duration.
     ///     for (row, col, cell) in range.cells() {
     ///         if let Data::DateTime(excel_datetime) = cell {
-    ///             println!("({row}, {col}) is_duration() = {}", excel_datetime.is_duration());
+    ///             println!(
+    ///                 "({row}, {col}) is_duration() = {}",
+    ///                 excel_datetime.is_duration()
+    ///             );
     ///         }
     ///     }
     /// #     Ok(())
@@ -939,6 +950,7 @@ impl ExcelDateTime {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// (0, 0) is_duration() = false
     /// (1, 0) is_duration() = false
@@ -970,7 +982,10 @@ impl ExcelDateTime {
     ///     // Print whether each cell is a datetime.
     ///     for (row, col, cell) in range.cells() {
     ///         if let Data::DateTime(excel_datetime) = cell {
-    ///             println!("({row}, {col}) is_datetime() = {}", excel_datetime.is_datetime());
+    ///             println!(
+    ///                 "({row}, {col}) is_datetime() = {}",
+    ///                 excel_datetime.is_datetime()
+    ///             );
     ///         }
     ///     }
     /// #     Ok(())
@@ -1011,7 +1026,10 @@ impl ExcelDateTime {
     ///     // Print the serial value of each date/time cell.
     ///     for (row, col, cell) in range.cells() {
     ///         if let Data::DateTime(excel_datetime) = cell {
-    ///             println!("({row}, {col}) is a serial value {}", excel_datetime.as_f64());
+    ///             println!(
+    ///                 "({row}, {col}) is a serial value {}",
+    ///                 excel_datetime.as_f64()
+    ///             );
     ///         }
     ///     }
     /// #     Ok(())
@@ -1019,6 +1037,7 @@ impl ExcelDateTime {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// (0, 0) is a serial value 44197
     /// (1, 0) is a serial value 44198
@@ -1032,7 +1051,7 @@ impl ExcelDateTime {
     /// Convert an Excel serial datetime to standard date components.
     ///
     /// Datetimes in Excel are serial dates with days counted from an epoch
-    /// (usually 1900-01-01) and where the time is a percentage/decimal of the
+    /// (usually 1900-01-01) and where the time is the fractional part of the
     /// milliseconds in the day. Both the date and time are stored in the same
     /// f64 value. For example, 2025/10/13 12:00:00 is stored as 45943.5.
     ///
@@ -1113,6 +1132,7 @@ impl ExcelDateTime {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// 918610 seconds
     /// ```
@@ -1156,6 +1176,7 @@ impl ExcelDateTime {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// 2021-01-01 00:00:00
     /// ```
@@ -1182,7 +1203,7 @@ impl ExcelDateTime {
     // Convert an Excel serial datetime to its date components.
     //
     // Datetimes in Excel are serial dates with days counted from an epoch and
-    // where the time is a percentage/decimal of the milliseconds in the day.
+    // where the time is the fractional part of the milliseconds in the day.
     // Both the date and time are stored in the same f64 value.
     //
     // The calculation back to standard date and time components is deceptively

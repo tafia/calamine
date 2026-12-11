@@ -27,14 +27,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // of a merged region are given as zero-based (row, column) coordinates of
     // its top-left and bottom-right cells.
     for sheet_name in &sheet_names {
-        println!("Merged regions in {sheet_name:?}:  ");
+        println!("Merged regions in {sheet_name:?}:");
         for dimensions in workbook.merge_cells_by_sheet_name(sheet_name)? {
             println!("  {dimensions:?}");
         }
     }
 
     // Merged regions can also be read by zero-based sheet index.
-    println!("\nMerged regions in sheet 0:  ");
+    println!("\nMerged regions in sheet 0:");
     for dimensions in workbook.merge_cells_by_sheet_id(0)? {
         println!("  {dimensions:?}");
     }

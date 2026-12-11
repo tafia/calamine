@@ -1520,7 +1520,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// # Examples
     ///
     /// An example of reading the cached source data of a pivot table named
-    /// "PivotTable1" on the worksheet "PivotSheet1". The first rows contains
+    /// "PivotTable1" on the worksheet "PivotSheet1". The first row contains
     /// the field names of the pivot cache.
     ///
     /// ```
@@ -1549,6 +1549,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// [String("Fruit"), String("Region"), String("Sales")]
     /// [String("Apple"), String("East"), Int(50)]
@@ -1706,6 +1707,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// Sheet1: Dimensions { start: (0, 7), end: (1, 7) }
     /// Sheet1: Dimensions { start: (0, 0), end: (1, 0) }
@@ -1785,6 +1787,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// Sheet1:
     ///     Dimensions { start: (0, 7), end: (1, 7) }
@@ -1873,6 +1876,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     ///
     /// Output:
+    ///
     /// ```text
     /// ["Inventory", "Pricing", "Sales_Bob", "Sales_Alice"]
     /// ```
