@@ -1177,10 +1177,25 @@ fn parse_mul_rk(
     let col_first = read_u16(&r[2..]);
     let col_last = read_u16(&r[r.len() - 2..]);
 
-    if r.len() != 6 + 6 * (col_last - col_first + 1) as usize {
+    // Widen the column difference before adding one so a full u16 range does
+    // not overflow, and reject inverted column bounds using the existing length
+    // error variant without introducing a new public XlsError variant.
+    let Some(col_count) = col_last
+        .checked_sub(col_first)
+        .map(|diff| usize::from(diff) + 1)
+    else {
+        return Err(XlsError::Len {
+            typ: "MulRk column",
+            expected: usize::from(col_first),
+            found: usize::from(col_last),
+        });
+    };
+
+    let expected = 6 + 6 * col_count;
+    if r.len() != expected {
         return Err(XlsError::Len {
             typ: "rk",
-            expected: 6 + 6 * (col_last - col_first + 1) as usize,
+            expected,
             found: r.len(),
         });
     }
@@ -1436,15 +1451,22 @@ fn read_rich_extended_string(
     // how many bytes in ExtRst data block
     let mut cb_ext_rst = 0;
 
-    // if flag fRichSt exists, read cRun and forward.
+    // If flag fRichSt is set, read cRun and advance.
     if flags & 0x8 != 0 {
+        r.need_len(2, "rich extended string")?;
         c_run = read_u16(r.data) as usize;
         r.data = &r.data[2..];
     }
 
-    // if flag fExtSt exists, read cbExtRst and forward.
+    // If flag fExtSt is set, read cbExtRst and advance.
     if flags & 0x4 != 0 {
-        cb_ext_rst = read_i32(r.data) as usize;
+        r.need_len(4, "rich extended string")?;
+        // Per MS-XLS 2.5.293, cbExtRst is a signed 32-bit integer that must be
+        // non-negative. Reject negative values immediately without sign-extending
+        // i32 to usize, returning the same ContinueRecordTooShort error that
+        // Record::skip produces when extended-string data is insufficient.
+        cb_ext_rst =
+            usize::try_from(read_i32(r.data)).map_err(|_| XlsError::ContinueRecordTooShort)?;
         r.data = &r.data[4..];
     }
 
@@ -1473,8 +1495,13 @@ fn read_dbcs(
         len -= l;
         if len > 0 {
             if r.continue_record() {
-                high_byte = r.data[0] & 0x1 != 0;
-                r.data = &r.data[1..];
+                // Every CONTINUE record that resumes string data starts with a
+                // one-byte option flags field.
+                let Some((&flags, rest)) = r.data.split_first() else {
+                    return Err(XlsError::ContinueRecordTooShort);
+                };
+                high_byte = flags & 0x1 != 0;
+                r.data = rest;
             } else {
                 return Err(XlsError::EoStream("dbcs"));
             }
@@ -2856,5 +2883,219 @@ mod tests {
         // An empty formula, and an empty token stream.
         assert!(!is_shared_formula_cell(&[]));
         assert!(!is_shared_formula_cell(&[0x00, 0x00]));
+    }
+
+    #[test]
+    fn test_xls_rich_extended_string_truncated_header() {
+        // Test that a rich or extended SST string with truncated optional
+        // header fields or a negative cbExtRst returns an error instead of
+        // panicking. See issue #847.
+        let encoding = XlsEncoding::from_codepage(1200).unwrap();
+
+        // Truncated cRun field (fRichSt = 0x08).
+        for (bytes, found) in [(&[1u8, 0, 0x08][..], 0), (&[1u8, 0, 0x08, 0][..], 1)] {
+            let mut record = Record {
+                typ: 0x00FC,
+                data: bytes,
+                cont: Vec::new(),
+            };
+            assert!(matches!(
+                read_rich_extended_string(&mut record, &encoding),
+                Err(XlsError::Len {
+                    typ: "rich extended string",
+                    expected: 2,
+                    found: actual,
+                }) if actual == found
+            ));
+        }
+
+        // Truncated cbExtRst field (fExtSt = 0x04), both alone and after cRun.
+        let truncated_ext: &[(&[u8], usize)] = &[
+            (&[1, 0, 0x04], 0),
+            (&[1, 0, 0x04, 0, 0, 0], 3),
+            (&[1, 0, 0x0C, 0, 0], 0),
+            (&[1, 0, 0x0C, 0, 0, 1, 2], 2),
+        ];
+        for &(bytes, found) in truncated_ext {
+            let mut record = Record {
+                typ: 0x00FC,
+                data: bytes,
+                cont: Vec::new(),
+            };
+            assert!(matches!(
+                read_rich_extended_string(&mut record, &encoding),
+                Err(XlsError::Len {
+                    typ: "rich extended string",
+                    expected: 4,
+                    found: actual,
+                }) if actual == found
+            ));
+        }
+
+        // Negative cbExtRst values are rejected without sign-extension.
+        for neg in [-1i32, i32::MIN] {
+            let mut bytes = vec![1, 0, 0x04];
+            bytes.extend_from_slice(&neg.to_le_bytes());
+            bytes.push(b'A');
+            let mut record = Record {
+                typ: 0x00FC,
+                data: &bytes,
+                cont: Vec::new(),
+            };
+            assert!(matches!(
+                read_rich_extended_string(&mut record, &encoding),
+                Err(XlsError::ContinueRecordTooShort)
+            ));
+        }
+
+        // A well-formed rich extended string still decodes and skips trailing data.
+        let valid = [
+            2, 0, 0x0C, // cch = 2, fRichSt | fExtSt.
+            1, 0, // cRun = 1 (4 bytes).
+            2, 0, 0, 0, // cbExtRst = 2 (2 bytes).
+            b'o', b'k', // rgb ("ok").
+            0, 0, 0, 0, // rgRun (4 bytes).
+            0, 0, // ExtRst (2 bytes).
+        ];
+        let mut record = Record {
+            typ: 0x00FC,
+            data: &valid,
+            cont: Vec::new(),
+        };
+        assert_eq!(
+            read_rich_extended_string(&mut record, &encoding).unwrap(),
+            "ok"
+        );
+        assert!(record.data.is_empty());
+    }
+
+    #[test]
+    fn test_xls_dbcs_continue_edge_cases() {
+        // Test that an empty CONTINUE record, a flag-only CONTINUE record, and
+        // an odd trailing byte in UTF-16LE string data return an error or
+        // finish cleanly without panicking or looping. See issue #847.
+        let encoding = XlsEncoding::from_codepage(1200).unwrap();
+
+        // Zero-byte CONTINUE record while characters remain.
+        let mut record = Record {
+            typ: 0x00FC,
+            data: b"ab",
+            cont: vec![&[]],
+        };
+        assert!(matches!(
+            read_dbcs(&encoding, 4, &mut record, false),
+            Err(XlsError::ContinueRecordTooShort)
+        ));
+
+        // One-byte flag-only CONTINUE record with no following data.
+        let mut record = Record {
+            typ: 0x00FC,
+            data: b"ab",
+            cont: vec![&[0x00]],
+        };
+        assert!(matches!(
+            read_dbcs(&encoding, 4, &mut record, false),
+            Err(XlsError::EoStream("dbcs"))
+        ));
+
+        // One-byte flag-only CONTINUE record followed by a valid CONTINUE record.
+        let mut record = Record {
+            typ: 0x00FC,
+            data: b"ab",
+            cont: vec![&[0x00], &[0x00, b'c', b'd']],
+        };
+        assert_eq!(read_dbcs(&encoding, 4, &mut record, false).unwrap(), "abcd");
+
+        // Odd trailing byte in UTF-16LE data with no CONTINUE record.
+        let mut record = Record {
+            typ: 0x00FC,
+            data: &[b'A', 0x00, b'B'],
+            cont: Vec::new(),
+        };
+        assert!(matches!(
+            read_dbcs(&encoding, 2, &mut record, true),
+            Err(XlsError::EoStream("dbcs"))
+        ));
+
+        // Odd trailing byte in a UTF-16LE CONTINUE record (flag byte + 1 byte).
+        let mut record = Record {
+            typ: 0x00FC,
+            data: &[b'A', 0x00],
+            cont: vec![&[0x01, b'B']],
+        };
+        assert!(matches!(
+            read_dbcs(&encoding, 2, &mut record, true),
+            Err(XlsError::EoStream("dbcs"))
+        ));
+    }
+
+    #[test]
+    fn test_xls_mul_rk_bounds() {
+        // Test that MulRk records with inverted column bounds or a full u16
+        // column range return a length error instead of overflowing, while
+        // valid records still parse. See issue #847.
+        let mut cells = Vec::new();
+
+        // Inverted column bounds: col_first = 5, col_last = 2 (12-byte record).
+        let inverted = [0, 0, 5, 0, 0, 0, 0x06, 0, 0, 0, 2, 0];
+        assert!(matches!(
+            parse_mul_rk(&inverted, &mut cells, &[], false),
+            Err(XlsError::Len {
+                typ: "MulRk column",
+                expected: 5,
+                found: 2,
+            })
+        ));
+        assert!(cells.is_empty());
+
+        // Adjacent inverted bounds: col_first = 1, col_last = 0 (6-byte record).
+        let adjacent_inverted = [0, 0, 1, 0, 0, 0];
+        assert!(matches!(
+            parse_mul_rk(&adjacent_inverted, &mut cells, &[], false),
+            Err(XlsError::Len {
+                typ: "MulRk column",
+                expected: 1,
+                found: 0,
+            })
+        ));
+        assert!(cells.is_empty());
+
+        // Full u16 column range: col_first = 0, col_last = u16::MAX (6-byte record).
+        let full_range = [0, 0, 0, 0, 0xFF, 0xFF];
+        assert!(matches!(
+            parse_mul_rk(&full_range, &mut cells, &[], false),
+            Err(XlsError::Len {
+                typ: "rk",
+                expected: 393_222,
+                found: 6,
+            })
+        ));
+        assert!(cells.is_empty());
+
+        // Record shorter than the fixed 6-byte header.
+        assert!(matches!(
+            parse_mul_rk(&[0, 0, 0, 0], &mut cells, &[], false),
+            Err(XlsError::Len {
+                typ: "rk",
+                expected: 6,
+                found: 4,
+            })
+        ));
+
+        // Valid two-cell MulRk record: row 0, cols 0..=1, values 42 and 43.
+        let mut valid = Vec::new();
+        valid.extend_from_slice(&0u16.to_le_bytes());
+        valid.extend_from_slice(&0u16.to_le_bytes());
+        valid.extend_from_slice(&0u16.to_le_bytes());
+        valid.extend_from_slice(&((42u32 << 2) | 0x02).to_le_bytes());
+        valid.extend_from_slice(&0u16.to_le_bytes());
+        valid.extend_from_slice(&((43u32 << 2) | 0x02).to_le_bytes());
+        valid.extend_from_slice(&1u16.to_le_bytes());
+        parse_mul_rk(&valid, &mut cells, &[], false).unwrap();
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[0].get_position(), (0, 0));
+        assert_eq!(cells[0].get_value(), &Data::Int(42));
+        assert_eq!(cells[1].get_position(), (0, 1));
+        assert_eq!(cells[1].get_value(), &Data::Int(43));
     }
 }
