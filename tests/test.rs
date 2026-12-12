@@ -1109,6 +1109,38 @@ fn test_xls_mul_rk() {
 }
 
 #[test]
+fn test_xls_mul_rk_inverted_columns() {
+    // Test that a MulRk record whose colLast is below colFirst returns a length
+    // error instead of panicking with arithmetic overflow. See issue #847.
+    let path = test_path("mulrk_inverted_columns.xls");
+    assert!(matches!(
+        open_workbook::<Xls<_>, _>(&path),
+        Err(XlsError::Len {
+            typ: "MulRk column",
+            expected: 5,
+            found: 2,
+        })
+    ));
+    assert!(open_workbook_auto(&path).is_err());
+}
+
+#[test]
+fn test_xls_mul_rk_column_count_overflow() {
+    // Test that a MulRk record with colFirst = 0 and colLast = u16::MAX returns
+    // a length error instead of overflowing u16 addition. See issue #847.
+    let path = test_path("mulrk_column_count_overflow.xls");
+    assert!(matches!(
+        open_workbook::<Xls<_>, _>(&path),
+        Err(XlsError::Len {
+            typ: "rk",
+            expected: 393_222,
+            found: 6,
+        })
+    ));
+    assert!(open_workbook_auto(&path).is_err());
+}
+
+#[test]
 fn test_xlsx_skip_phonetic_text() {
     // Test that phonetic (furigana) runs in a shared string are skipped.
     let mut xls: Xlsx<_> = wb("rph.xlsx");
@@ -4050,6 +4082,43 @@ fn test_xls_sst_continue() {
         range.get_value((135, 0)).unwrap(),
         &String("New CONTINUE block".into())
     );
+}
+
+#[test]
+fn test_xls_sst_truncated_rich_extended_header() {
+    // Test that SST strings with fRichSt or fExtSt set and truncated optional
+    // header bytes return a length error instead of panicking. See issue #847.
+    let cases = [
+        ("sst_truncated_rich_header.xls", 2),
+        ("sst_truncated_ext_header.xls", 4),
+    ];
+    for (name, expected_len) in cases {
+        let path = test_path(name);
+        assert!(
+            matches!(
+                open_workbook::<Xls<_>, _>(&path),
+                Err(XlsError::Len {
+                    typ: "rich extended string",
+                    expected,
+                    found: 0,
+                }) if expected == expected_len
+            ),
+            "{name}: expected rich extended string length error"
+        );
+        assert!(open_workbook_auto(&path).is_err());
+    }
+}
+
+#[test]
+fn test_xls_sst_empty_continue() {
+    // Test that an SST string followed by a zero-length CONTINUE record returns
+    // an error instead of panicking. See issue #847.
+    let path = test_path("sst_empty_continue.xls");
+    assert!(matches!(
+        open_workbook::<Xls<_>, _>(&path),
+        Err(XlsError::ContinueRecordTooShort)
+    ));
+    assert!(open_workbook_auto(&path).is_err());
 }
 
 // Test that a part name in sentence case instead of camel case is found. The
