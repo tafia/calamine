@@ -25,9 +25,9 @@ use crate::attrs::{decode_attr, RawAttributes};
 use crate::datatype::DataRef;
 use crate::formats::{builtin_format_by_code, detect_custom_number_format, CellFormat};
 use crate::utils::{
-    check_token_len, push_cell_ref, quote_external_sheet_name, quote_sheet_name, read_f64,
-    read_i32, read_u16, read_u32, read_usize, zip_entry_by_name, TokenLenError, ZipPathCache,
-    COLUMN_MASK, COL_RELATIVE, ROW_RELATIVE,
+    check_token_len, escape_formula_string, push_cell_ref, quote_external_sheet_name,
+    quote_sheet_name, read_f64, read_i32, read_u16, read_u32, read_usize, zip_entry_by_name,
+    TokenLenError, ZipPathCache, COLUMN_MASK, COL_RELATIVE, ROW_RELATIVE,
 };
 #[cfg(feature = "picture")]
 use crate::utils::{picture_extension, zip_entry_by_index};
@@ -1320,11 +1320,13 @@ fn parse_formula(
                 check_token_len("PtgStr", rgce, 2)?;
                 let cch = read_u16(&rgce[0..2]) as usize;
                 check_token_len("PtgStr", rgce, 2 + 2 * cch)?;
+                let start = formula.len();
                 formula.push_str(
                     &UTF_16LE
                         .decode_without_bom_handling(&rgce[2..2 + 2 * cch])
                         .0,
                 );
+                escape_formula_string(&mut formula, start);
                 formula.push('\"');
                 rgce = &rgce[2 + 2 * cch..];
             }
@@ -1751,6 +1753,21 @@ mod tests {
         assert_eq!(formula_with(0x0A), "C6<=C5");
         assert_eq!(formula_with(0x0B), "C6=C5");
         assert_eq!(formula_with(0x0E), "C6<>C5");
+    }
+
+    #[test]
+    fn test_xlsb_formula_string_with_quotes() {
+        // Test that a double quote in a PtgStr string literal is doubled in the
+        // formula text, as Excel writes it.
+        let mut rgce = vec![0x17, 3, 0];
+        for c in "a\"b".encode_utf16() {
+            rgce.extend_from_slice(&c.to_le_bytes());
+        }
+        assert_eq!(parse_formula(&rgce, &[], &[], (0, 0)).unwrap(), r#""a""b""#);
+
+        // A literal that is only a quote.
+        let rgce = [0x17, 1, 0, b'"', 0];
+        assert_eq!(parse_formula(&rgce, &[], &[], (0, 0)).unwrap(), r#""""""#);
     }
 
     #[test]
