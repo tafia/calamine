@@ -221,6 +221,16 @@ pub(crate) fn quote_sheet_name(name: &str) -> Cow<'_, str> {
     }
 }
 
+/// Double the quotes in the string literal written to `formula[start..]`, as
+/// a string literal in a formula such as `"say ""hi"""` needs.
+pub(crate) fn escape_formula_string(formula: &mut String, start: usize) {
+    if formula[start..].contains('"') {
+        let escaped = formula[start..].replace('"', "\"\"");
+        formula.truncate(start);
+        formula.push_str(&escaped);
+    }
+}
+
 /// Write a sheet of another workbook for a formula, such as `[1]Data` or
 /// `'[1]My Sheet'`, quoted with the same rules as [`quote_sheet_name()`].
 pub(crate) fn quote_external_sheet_name(book: usize, name: &str) -> String {
