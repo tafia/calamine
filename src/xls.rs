@@ -2312,6 +2312,22 @@ fn parse_formula(
                 formula.push_str("#REF!");
                 rgce = &rgce[if is_pre_biff8 { 6 } else { 8 }..];
             }
+            0x26..=0x29 | 0x46..=0x49 | 0x66..=0x69 => {
+                // PtgMemArea, PtgMemErr, PtgMemNoMem or PtgMemFunc. These mark
+                // a reference subexpression of cce bytes that follows in the
+                // token stream and leaves its own operand on the stack, so
+                // only the token is skipped. All but PtgMemFunc have 4 unused
+                // bytes before cce.
+                let len = if matches!(ptg, 0x29 | 0x49 | 0x69) {
+                    2
+                } else {
+                    6
+                };
+                check_token_len("PtgMem", rgce, len)?;
+                let cce = read_u16(&rgce[len - 2..len]) as usize;
+                rgce = &rgce[len..];
+                check_token_len("PtgMem subexpression", rgce, cce)?;
+            }
             0x39 | 0x59 => {
                 // PtgNameX
                 check_token_len("PtgNameX", rgce, 6)?;
@@ -2575,6 +2591,52 @@ mod tests {
         let rgce = cell_formula(&[0x25, 0, 0, 1, 0, 0, 0, 1, 0, 0x22, 1, 4, 0]);
         let formula = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(formula, "SUM($A$1:$B$2)");
+    }
+
+    // Test that the PtgMem tokens before a reference subexpression are
+    // skipped and the subexpression is read as the operand.
+    #[test]
+    fn test_xls_formula_ptg_mem_tokens() {
+        let enc = XlsEncoding::from_codepage(1200).unwrap();
+        // A1 B2:C3, an intersection of a reference and an area in a
+        // PtgMemFunc subexpression, as Excel and LibreOffice write it.
+        let rgce = cell_formula(&[
+            0x29, 15, 0, // PtgMemFunc, cce = 15.
+            0x44, 0, 0, 0, 0, // PtgRef $A$1.
+            0x25, 1, 0, 2, 0, 1, 0, 2, 0,    // PtgArea $B$2:$C$3.
+            0x0F, // PtgIsect.
+        ]);
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(f, "$A$1 $B$2:$C$3");
+
+        // SUM((A1,B2)), a union in a PtgMemArea subexpression.
+        let rgce = cell_formula(&[
+            0x26, 0, 0, 0, 0, 11, 0, // PtgMemArea, cce = 11.
+            0x44, 0, 0, 0, 0, // PtgRef $A$1.
+            0x44, 1, 0, 1, 0,    // PtgRef $B$2.
+            0x10, // PtgUnion.
+            0x15, // PtgParen.
+            0x22, 1, 4, 0, // PtgFuncVar SUM with 1 argument.
+        ]);
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(f, "SUM(($A$1,$B$2))");
+
+        // PtgMemErr and PtgMemNoMem have the same layout as PtgMemArea.
+        for ptg in [0x47, 0x68] {
+            let rgce = cell_formula(&[ptg, 0, 0, 0, 0, 5, 0, 0x44, 0, 0, 0, 0]);
+            let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+            assert_eq!(f, "$A$1");
+        }
+
+        // A token or subexpression cut short is an error.
+        for tokens in [
+            &[0x29, 15][..],
+            &[0x26, 0, 0, 0, 0, 11][..],
+            &[0x29, 6, 0, 0x44, 0, 0, 0, 0][..],
+        ] {
+            let rgce = cell_formula(tokens);
+            parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap_err();
+        }
     }
 
     // Test that a token whose operand is cut short by the end of the token
