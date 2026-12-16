@@ -27,37 +27,105 @@ macro_rules! from_err {
     };
 }
 
+/// Read a little-endian `u32` from the start of a byte slice.
+///
+/// # Parameters
+///
+/// - `s`: byte slice to read from; only the first 4 bytes are used.
+///
+/// # Panics
+///
+/// Panics if `s` is shorter than 4 bytes.
+///
 #[inline]
 pub fn read_u32(s: &[u8]) -> u32 {
     u32::from_le_bytes(s[..4].try_into().unwrap())
 }
 
+/// Reads a little-endian `i32` from the start of a byte slice.
+///
+/// # Parameters
+///
+/// - `s`: Byte slice to read from; only the first 4 bytes are used.
+///
+/// # Panics
+///
+/// Panics if `s` is shorter than 4 bytes.
+///
 #[inline]
 pub fn read_i32(s: &[u8]) -> i32 {
     i32::from_le_bytes(s[..4].try_into().unwrap())
 }
 
+/// Reads a little-endian `u16` from the start of a byte slice.
+///
+/// # Parameters
+///
+/// - `s`: Byte slice to read from; only the first 2 bytes are used.
+///
+/// # Panics
+///
+/// Panics if `s` is shorter than 2 bytes.
+///
 #[inline]
 pub fn read_u16(s: &[u8]) -> u16 {
     u16::from_le_bytes(s[..2].try_into().unwrap())
 }
 
+/// Read a little-endian `i16` from the stat of a byte slice.
+///
+/// # Parameters
+///
+/// - `s`: Byte slice to read from; only the first 2 bytes are used.
+///
+/// # Panics
+///
+/// Panics if `s` is shorter than 2 bytes.
+///
 #[inline]
 pub fn read_i16(s: &[u8]) -> i16 {
     i16::from_le_bytes(s[..2].try_into().unwrap())
 }
 
+/// Read a little-endian `u32` from the start of a byte slice as a `usize`.
+///
+/// # Parameters
+///
+/// - `s`: Byte slice to read from; only the first 4 bytes are used.
+///
+/// # Panics
+///
+/// Panics if `s` is shorter than 4 bytes, or if the value does not fit in
+/// `usize`.
+///
 #[inline]
 pub fn read_usize(s: &[u8]) -> usize {
     read_u32(s).try_into().unwrap()
 }
 
+/// Read a little-endian `f64` from the start of a byte slice.
+///
+/// # Parameters
+///
+/// - `s`: Byte slice to read from; only the first 8 bytes are used.
+///
+/// # Panics
+///
+/// Panics if `s` is shorter than 8 bytes.
+///
 #[inline]
 pub fn read_f64(s: &[u8]) -> f64 {
     f64::from_le_bytes(s[..8].try_into().unwrap())
 }
 
-/// Convert a 0-based column index to an Excel column name (0 -> "A", 26 -> "AA").
+/// Convert a 0-based column index to an Excel column name (0 -> "A",
+/// 26 -> "AA").
+///
+/// # Parameters
+///
+/// - `col`: 0-based column index to convert.
+/// - `buf`: String the column name is appended to.
+///
 pub fn push_column(col: u32, buf: &mut String) {
     let mut digits = [0u8; 6];
     let len = column_name_digits(col, &mut digits);

@@ -252,8 +252,24 @@ pub struct Xls<RS> {
 impl<RS: Read + Seek> Xls<RS> {
     /// Creates a new instance using `Options` to inform parsing.
     ///
+    /// # Parameters
+    ///
+    /// - `reader`: The reader with the XLS data. `RS` can be any type that
+    ///   implements the [`Read`](std::io::Read) and [`Seek`](std::io::Seek)
+    ///   traits, such as a [`File`](std::fs::File) or a
+    ///   [`Cursor`](std::io::Cursor) of bytes.
+    /// - `options`: An [`XlsOptions`] struct with the parsing options.
+    ///
+    /// # Errors
+    ///
+    /// - [`XlsError::Cfb`] if the data is not a valid compound file or the
+    ///   workbook stream is missing.
+    /// - Other [`XlsError`] variants if a workbook record cannot be parsed.
+    ///
+    /// # Examples
+    ///
     /// ```
-    /// use calamine::{Xls,XlsOptions};
+    /// use calamine::{Xls, XlsOptions};
     /// # use std::io::Cursor;
     /// # const BYTES: &[u8] = b"";
     ///
@@ -322,6 +338,15 @@ impl<RS: Read + Seek> Xls<RS> {
     }
 
     /// Gets the worksheet merge cell dimensions
+    ///
+    /// This method is deprecated; use
+    /// [`merge_cells_by_sheet_name()`](Self::merge_cells_by_sheet_name)
+    /// instead.
+    ///
+    /// # Parameters
+    ///
+    /// - `name`: The name of the worksheet.
+    ///
     #[doc(hidden)]
     #[deprecated(
         since = "0.36.0",
@@ -333,6 +358,14 @@ impl<RS: Read + Seek> Xls<RS> {
 
     /// Get the nth worksheet. Shortcut for getting the nth
     /// sheet name, then the corresponding worksheet.
+    ///
+    /// This method is deprecated; use
+    /// [`merge_cells_by_sheet_id()`](Self::merge_cells_by_sheet_id) instead.
+    ///
+    /// # Parameters
+    ///
+    /// - `n`: The zero-based index of the worksheet.
+    ///
     #[doc(hidden)]
     #[deprecated(
         since = "0.36.0",
