@@ -76,6 +76,22 @@ impl CfbError {
 }
 
 /// Decompresses stream
+///
+/// # Parameters
+///
+/// - `s`: The compressed stream bytes, starting at the 0x01 signature byte of
+///   the compressed container.
+///
+/// # Errors
+///
+/// Returns [`CfbError::Invalid`] if the first byte of the stream is not the
+/// 0x01 container signature.
+///
+/// # Panics
+///
+/// Panics if the stream is truncated or if a chunk header's signature bits
+/// are not `0b011`.
+///
 pub fn decompress_stream(s: &[u8]) -> Result<Vec<u8>, CfbError> {
     const POWER_2: [usize; 16] = [
         1,
@@ -181,6 +197,18 @@ pub struct XlsEncoding {
 }
 
 impl XlsEncoding {
+    /// Create an [`XlsEncoding`] for a Windows codepage.
+    ///
+    /// # Parameters
+    ///
+    /// - `codepage`: The Windows codepage id from the workbook's `Codepage`
+    ///   record, e.g. `1252`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CfbError::CodePageNotFound`] if the codepage is not a
+    /// known encoding.
+    ///
     pub fn from_codepage(codepage: u16) -> Result<XlsEncoding, CfbError> {
         let e = codepage::to_encoding(codepage).ok_or(CfbError::CodePageNotFound(codepage))?;
         Ok(XlsEncoding { encoding: e })
@@ -198,6 +226,32 @@ impl XlsEncoding {
         })
     }
 
+    /// Decode `len` characters from the start of `stream` and append them
+    /// to `s`.
+    ///
+    /// The number of bytes a character takes depends on the encoding and the
+    /// `high_byte` flag, so the count of characters decoded and the count of
+    /// bytes consumes are both returned. Fewer than `len` characters are
+    /// decoded when the stream is too short.
+    ///
+    /// # Parameters
+    ///
+    /// - `stream`: the bytes to decode, starting at the first character.
+    /// - `len`: The number of characters to decode. For an encoding that
+    ///   consumes its bytes as they are (see `high_byte`), this is a
+    ///   byte count.
+    /// - `s`: The string the decoded characters are appended to.
+    /// - `high_byte`: The "high byte" flag of a BIFF Unicode string.
+    ///     - `Some(true)` means each character is a two-byte UTF-16 code unit.
+    ///     - `Some(false)` means each character is one byte, the low byte of a
+    ///       code unit whose high byte is 0x00.
+    ///     - `None` means the record has no such flag: a UTF-16 encoding is
+    ///       treated as `Some(false)`, and any other encoding consumes the
+    ///       bytes as they are, without inserted high bytes.
+    ///
+    /// Returns `(character, bytes)`: the number of characters counted toward
+    /// `len` and the number of bytes consumed from `stream`.
+    ///
     pub fn decode_to(
         &self,
         stream: &[u8],
@@ -230,6 +284,14 @@ impl XlsEncoding {
         (l, ub)
     }
 
+    /// Decode a whole byte stream with this encoding.
+    ///
+    /// Malformed byte sequences are replaced with U+FFFD
+    ///
+    /// # Parameters
+    ///
+    /// - 'stream': The bytes to decode.
+    ///
     pub fn decode_all(&self, stream: &[u8]) -> String {
         self.encoding.decode(stream).0.into_owned()
     }

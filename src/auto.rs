@@ -54,6 +54,52 @@ impl<RS: std::io::Read + std::io::Seek> Sheets<RS> {
 /// Opens a workbook and define the file type at runtime.
 ///
 /// Whenever possible use the statically known `open_workbook` function instead
+///
+/// The file format is derived from the file extension: `xls` and `xla` open
+/// as [`Xls`], `xlsx`, `xlsm`, and `xlam` open as [`Xlsx`], `xlsb` opens as
+/// [`Xlsb`], and `ods` opens as [`Ods`]. When the extension is missing or
+/// unknown, each supported format is tried in turn until one succeeds or an
+/// error is returned.
+///
+/// # Parameters
+///
+/// --`path`: Path to the workbook file.
+///
+/// # Errors
+///
+/// - [`Error::Xls`], [`Error::Xlsx`], [`Error::Xlsb`], or [`Error::Ods`] when
+///   the file extension selects that reader, but the file cannot be opened
+///   or parsed as the format. The wrapped format error carries the detail, for
+///   example an I/O error when the file does not exist.
+/// - [`Error::Msg`] when the extension is missing or unknown and the file
+///   cannot be opened by any of the supported readers.
+///
+/// # Examples
+///
+/// ```
+/// # use calamine::{open_workbook_auto, Error, Sheets};
+/// #
+/// # fn main() -> Result<(), Error> {
+///     // The reader type is detected at runtime, from the file extension.
+///     for path in [
+///         "tests/any_sheets.xls",
+///         "tests/any_sheets.xlsx",
+///         "tests/any_sheets.xlsb",
+///         "tests/any_sheets.ods",
+///     ] {
+///         let workbook = open_workbook_auto(path)?;
+///
+///         let reader = match workbook {
+///             Sheets::Xls(_) => "Xls",
+///             Sheets::Xlsx(_) => "Xlsx",
+///             Sheets::Xlsb(_) => "Xlsb",
+///             Sheets::Ods(_) => "Ods",
+///         };
+///         println!("{path} -> {reader}");
+/// #     }
+/// #     Ok(())
+/// # }
+/// ```
 pub fn open_workbook_auto<P>(path: P) -> Result<Sheets<BufReader<File>>, Error>
 where
     P: AsRef<Path>,
@@ -82,7 +128,50 @@ where
 
 /// Opens a workbook from the given bytes.
 ///
-/// Whenever possible use the statically known `open_workbook_from_rs` function instead
+/// Whenever possible use the statically known `open_workbook_from_rs` function
+/// instead
+///
+/// The file format cannot be inferred from a file extension here, so each
+/// supported format is tried in turn until one succeeds or an error is
+/// returned.
+///
+/// # Parameters
+/// - `data`: A reader over the workbook bytes
+///
+/// # Errors
+///
+/// - [`Error::Msg`] when the data cannot be parsed as any of the supported
+///   file formats.
+///
+/// # Examples
+///
+/// ```
+/// # use calamine::{open_workbook_auto_from_rs, Data, Error, Reader};
+/// # use std::io::Cursor;
+/// #
+/// # fn main() -> Result<(), Error> {
+///     // Read a workbook file into an in-memory buffer. In a real application
+///     // the buffer could come from a network download.
+///     let bytes: Vec<u8> = std::fs::read("tests/temperature.xlsx")?;
+///
+///     // Open an in-memory workbook, detecting the file type at runtime.
+///     let mut workbook = open_workbook_auto_from_rs(Cursor::new(bytes))?;
+///     let range = workbook.worksheet_range("Sheet1")?;
+///
+///     let first_row: Vec<Data> = range.rows().next().unwrap().to_vec();
+///     println!("first row: {first_row:?}");
+/// #
+/// #     assert_eq!(first_row, [Data::from("label"), Data::from("value")]);
+/// #     Ok(())
+/// # }
+/// ```
+///
+/// Output:
+///
+/// ```text
+/// first row: [String("label"), String("value")]
+/// ```
+///
 pub fn open_workbook_auto_from_rs<RS>(data: RS) -> Result<Sheets<RS>, Error>
 where
     RS: std::io::Read + std::io::Seek + Clone,

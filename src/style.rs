@@ -28,6 +28,41 @@ pub struct Color {
 
 impl Color {
     /// Create a new color from ARGB values.
+    ///
+    /// The color is defined by its alpha, red, green, and blue channels. To
+    /// create a fully opaque color from just the RGB channels, use
+    /// [`Color::rgb()`] instead.
+    ///
+    /// # Parameters
+    ///
+    /// - `alpha`: Alpha channel (0-255), where 255 is fully opaque.
+    /// - `red`: Red channel (0-255).
+    /// - `green`: Green channel (0-255).
+    /// - `blue`: Blue channel (0-255).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{Color, Error};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     // A fully opaque red.
+    ///     let red = Color::new(255, 255, 0, 0);
+    ///
+    ///     // Print show #RRGGBB; to_argb() includes the alpha byte.
+    ///     println!("{red} = {:#010X}", red.to_argb());
+    /// #     assert_eq!(red.to_argb(), 0xFFFF0000);
+    /// #
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// #FF0000 = 0xFFFF0000
+    /// ```
+    ///
     pub fn new(alpha: u8, red: u8, green: u8, blue: u8) -> Self {
         Self {
             alpha,
@@ -38,11 +73,75 @@ impl Color {
     }
 
     /// Create a color from RGB values (alpha = 255).
+    ///
+    /// This is a shorthand for [`Color::new()`] with a fully opaque alpha
+    /// channel
+    ///
+    /// # Parameters
+    ///
+    /// - `red`: Red channel (0-255).
+    /// - `green`: green channel (0-255).
+    /// - `blue`: Blue channel (0-255).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{Color, Error};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     // A fully opaque yellow, without spelling out the alpha channel.
+    ///     let yellow = Color::rgb(255, 255, 0);
+    ///
+    ///     println!("{yellow}");
+    /// #     assert_eq!(yellow, Color::new(255, 255, 255, 0));
+    /// #
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// #FFFF00
+    /// ```
+    ///
     pub fn rgb(red: u8, green: u8, blue: u8) -> Self {
         Self::new(255, red, green, blue)
     }
 
     /// Create a color from an ARGB integer.
+    ///
+    /// The integer packs the alpha, red, green, and blue channels into a
+    /// a single `u32`, for example `0xFF00FF00` for opaque green. This is the
+    /// inverse of [`Color::to_argb()`].
+    ///
+    /// # Parameters
+    ///
+    /// - `argb`: The color as packed `0xAARRGGBB` integer.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{Color, Error};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     // Unpack an opaque green from a single 0xAARRGGBB integer.
+    ///     let green = Color::from_argb(0xFF00FF00);
+    ///
+    ///     // Print show #RRGGBB
+    ///     println!("{green}");
+    /// #     assert_eq!(green, Color::rgb(0, 255, 0));
+    /// #
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// #00FF00
+    /// ```
+    ///
     pub fn from_argb(argb: u32) -> Self {
         Self {
             alpha: ((argb >> 24) & 0xFF) as u8,
@@ -951,6 +1050,41 @@ impl StyleRange {
     /// Returns `None` if the position is outside the bounding box of the
     /// styled cells. Cells inside the bounding box without an explicit style
     /// resolve to the default format (palette entry 0).
+    ///
+    /// # Parameters
+    ///
+    /// -`pos`: The absolute, zero-indexed `(row, column)` worksheet position
+    ///   of the cell.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/styles.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let styles = workbook.worksheet_style("Sheet 1")?;
+    ///
+    ///     // Look up the style of cell A5 by its absolute (row, col) position.
+    ///     let style = styles.get((4, 0)).unwrap();
+    ///     let color = style.font.as_ref().unwrap().color.unwrap();
+    ///
+    ///     println!("A5 font color: {color}");
+    /// #     assert_eq!((color.red, color.green, color.blue), (255, 0, 0));
+    /// #
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// A5 font color: #FF0000
+    /// ```
+    ///
     pub fn get(&self, pos: (u32, u32)) -> Option<&Style> {
         if self.is_empty()
             || pos.0 < self.start.0
