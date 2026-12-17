@@ -11,7 +11,15 @@ pub enum CellFormat {
     TimeDelta,
 }
 
-/// Check excel number format is datetime
+/// Check whether an Excel custom number format is is datetime
+///
+/// Scans the format string's token and classifies it as a date/time format,
+/// an elapsed-time (duration) format, or any other format.
+///
+/// # Parameters
+///
+/// - `format`: The Excel number format code string, for example `"yyyy-mm-dd"`
+///
 pub fn detect_custom_number_format(format: &str) -> CellFormat {
     let mut escaped = false;
     let mut is_quote = false;
@@ -86,6 +94,16 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
     CellFormat::Other
 }
 
+/// Check whether a built-in number format id is a date/time format.
+///
+/// The ids and format codes are defined in ECMA-376 section 18.8.30. Ids that
+/// are not date or time formats, including custom format ids, return
+/// [`CellFormat::Other`].
+///
+/// # Parameters
+///
+/// - `id`: The built-i number format id, as its decimal string form,
+///   for example `"14"`.
 pub fn builtin_format_by_id(id: &str) -> CellFormat {
     match id {
         // mm-dd-yy
@@ -165,7 +183,12 @@ pub(crate) fn builtin_format_code_by_id(id: u32) -> Option<&'static str> {
 
 /// Check if code corresponds to builtin date format
 ///
-/// See `builtin_format_by_id`
+/// See [`builtin_format_by_id`].
+///
+/// # Parameters
+///
+/// - `code`: The built-in number format id, for example `14`
+///
 pub fn builtin_format_by_code(code: u16) -> CellFormat {
     match code {
         14..=22 | 27..=36 | 45 | 47 | 50..=58 => CellFormat::DateTime,
@@ -174,7 +197,16 @@ pub fn builtin_format_by_code(code: u16) -> CellFormat {
     }
 }
 
-// Convert an i64 to a date if the cell format is a date or time format.
+/// Convert an `i64` cell value to a date/time [`DataRef`] if the cell format
+/// is a date or time format; otherwise return it as [`DataRef::Int`].
+///
+/// # Parameters
+///
+/// - `value`: The raw numeric cell value (an Excel serial date/time when the
+///   format is a date or time format).
+/// - `format`: The cell's number format classification, if any.
+/// - `is_1904`: Whether the workbook uses the 1904 date system.
+///
 #[inline]
 pub fn format_excel_i64_ref(
     value: i64,
@@ -189,12 +221,30 @@ pub fn format_excel_i64_ref(
     }
 }
 
-// Convert an i64 to a date if the cell format is a date or time format.
+/// Convert an `f64` cell value to a date/time [`DataRef`] if the cell format
+/// is  date or time format; otherwise return it as [`DataRef::Float`].
+///
+/// # Parameters
+///
+/// - `value`: The raw numeric cell value (an Excel serial date/time when the
+///   format is a date or time format).
+/// - `format`: The cell's number format classification, if any.
+/// - `is_1904`: Whether the workbook uses the 1904 date system.
+///
 pub fn format_excel_i64(value: i64, format: Option<&CellFormat>, is_1904: bool) -> Data {
     format_excel_i64_ref(value, format, is_1904).into()
 }
 
-// Convert an f64 to a date if the cell format is a date or time format.
+/// Convert an `f64` cell value to a date/time [`DataRef`] if the cell format
+/// is a date or time format; otherwise return it as [`DataRef::Float`].
+///
+/// # Parameters
+///
+/// - `value`: The raw numeric cell value (an Excel serial date/time when the
+///   format is a date or time format).
+/// - `format`: The cell's number format classification, if any.
+/// - `is_1904`: Whether the workbook uses the 1904 date system.
+///
 #[inline]
 pub fn format_excel_f64_ref(
     value: f64,
@@ -216,7 +266,15 @@ pub fn format_excel_f64_ref(
     }
 }
 
-// Convert an f64 to a date if the cell format is a date or time format.
+/// Convert an `f64` cell value to a date/time [`Data`] if the cell format is
+/// a date or time format; otherwise return it as [`Data::Float`].
+///
+/// # Parameters
+///
+/// - `value`: The raw numeric cell value (an Excel serial date/time when the
+///   format is a date or time format).
+/// - `format`: The cell's number format classification, if any.
+/// - `is_1904`: Whether the workbook uses the 1904 date system.
 pub fn format_excel_f64(value: f64, format: Option<&CellFormat>, is_1904: bool) -> Data {
     format_excel_f64_ref(value, format, is_1904).into()
 }

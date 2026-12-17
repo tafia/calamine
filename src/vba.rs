@@ -120,6 +120,51 @@ impl VbaProject {
     /// The reader can be a `vbaProject.bin` part from an xlsm/xlsb file or a
     /// full xls file. The project is found at `VBA/dir` or
     /// `_VBA_PROJECT_CUR/VBA/dir` respectively.
+    ///
+    /// Most users do not need to call this dierctly, the `vba_project()`
+    /// method of the file readers extract the VBA project from a workbook.
+    ///
+    /// # Parameters
+    ///
+    /// - `r`: The reader with the compound file data.
+    /// - `RS`: Any type that implements [`Read`] and [`Seek`] traits.
+    ///
+    /// # Errors
+    ///
+    /// - [`VbaError::Cfb`] if the data is not a valid compound file or does
+    ///   not contain a VBA project.
+    /// - [`VbaError::Io`] if reading from `r` fails
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{vba::VbaProject, Error};
+    /// # use std::fs::File;
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/vba.xls";
+    ///
+    ///     // Read the VBA project directly from an xls compound file.
+    ///     let mut file = File::open(path)?;
+    ///     let vba = VbaProject::new(&mut file)?;
+    ///
+    ///     // List the modules in contains.
+    ///     println!("modules: {:?}", vba.get_module_names());
+    /// #     assert_eq!(
+    /// #         vba.get_module_names(),
+    /// #         vec!["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook", "testVBA"]
+    /// #     );
+    /// #
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// modules: ["Sheet1", "Sheet2", "Sheet3", "ThisWorkbook", "testVBA"]
+    /// ```
+    ///
     pub fn new<RS: Read + Seek>(r: &mut RS) -> Result<VbaProject, VbaError> {
         let mut cfb = CompoundFile::open(r).map_err(cfb_err)?;
 
@@ -182,26 +227,50 @@ impl VbaProject {
 
     /// Reads module content and tries to convert to utf8
     ///
-    /// While it works most of the time, the modules are MBCS encoding and the conversion
-    /// may fail. If this is the case you should revert to `read_module_raw` as there is
-    /// no built in decoding provided in this crate
+    /// While it works most of the time, the modules are MBCS encoding and the
+    /// conversion may fail. If this is the case you should revert to
+    /// `read_module_raw` as there is no built in decoding provided in
+    /// this crate.
+    ///
+    /// # Parameters
+    ///
+    /// - `name`: The name of the VBA module, as listed by
+    ///   [`get_module_names()`](Self::get_module_names).
+    ///
+    /// # Errors
+    ///
+    /// [`VbaError::ModuleNotFound`] if the project has no module with the
+    /// given name.
     ///
     /// # Examples
     /// ```
-    /// use calamine::{Reader, open_workbook, Xlsx};
+    /// # use calamine::{open_workbook, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/vba.xlsm";
     ///
-    /// # let path = format!("{}/tests/vba.xlsm", env!("CARGO_MANIFEST_DIR"));
-    /// let mut xl: Xlsx<_> = open_workbook(path).expect("Cannot find excel file");
-    /// if let Ok(Some(vba)) = xl.vba_project() {
-    ///     let modules = vba.get_module_names().into_iter()
-    ///                      .map(|s| s.to_string()).collect::<Vec<_>>();
-    ///     for m in modules {
-    ///         println!("Module {m}:");
-    ///         println!("{}", vba.get_module(&m)
-    ///                           .unwrap_or_else(|_| panic!("cannot read {m:?} module")));
-    ///     }
-    /// }
+    ///     // Extract the VBA project from the workbook.
+    ///     let mut xl: Xlsx<_> = open_workbook(path)?;
+    ///     let vba = xl.vba_project()?.unwrap();
+    ///
+    ///     // Read the decoded source of one module.
+    ///     let source = vba.get_module("testVBA")?;
+    ///     println!("{source}");
+    /// #     assert!(source.starts_with("Attribute VB_Name = \"testVBA\""));
+    /// #
+    /// #     Ok(())
+    /// # }
     /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// Attribute VB_Name = "testVBA"
+    /// Public Sub test()
+    ///     MsgBox "Hello from vba!"
+    /// End Sub
+    /// ```
+    ///
     pub fn get_module(&self, name: &str) -> Result<String, VbaError> {
         debug!("read module {name}");
         let data = self.get_module_raw(name)?;
@@ -209,6 +278,47 @@ impl VbaProject {
     }
 
     /// Reads module content (MBCS encoded) and output it as-is (binary output)
+    ///
+    /// Use this instead of [`get_module()`](Self::get_module) when the module
+    /// source cannot be converted to UTF-8.
+    ///
+    /// # Parameters
+    ///
+    /// - `name`: The name of the VBA module, as listed by
+    ///   [`get_module_names()`](Self::get_module_names).
+    ///
+    /// # Errors
+    ///
+    /// [`VbaError::ModuleNotFound`] if the project has no module with the
+    /// given name.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/vba.xlsm";
+    ///
+    ///     // Extract the VBA project from the workbook.
+    ///     let mut xl: Xlsx<_> = open_workbook(path)?;
+    ///     let vba = xl.vba_project()?.unwrap();
+    ///
+    ///     // Get the raw, still MBCS encoded source of one module.
+    ///     let raw = vba.get_module_raw("testVBA")?;
+    ///     println!("testVBA is {} bytes of MBCS encoded source", raw.len());
+    /// #     assert!(!raw.is_empty());
+    /// #
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// testVBA is 89 bytes of MBCS encoded source
+    /// ```
+    ///
     pub fn get_module_raw(&self, name: &str) -> Result<&[u8], VbaError> {
         match self.modules.get(name) {
             Some(m) => Ok(&**m),

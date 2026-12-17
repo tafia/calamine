@@ -110,36 +110,50 @@ impl RangeDeserializerBuilder<'static, &'static str> {
 
     /// Decide whether to treat the first row as a special header row.
     ///
+    /// # Parameters
+    ///
+    /// - `yes`: If `true` (the default), the first row is read as headers and
+    ///   is not deserialized as data. If `false`, every row, including the
+    ///   first, is deserialized as data.
+    ///
     /// # Example
     ///
     /// ```
-    /// # use calamine::{Data, Error, open_workbook, Xlsx, Reader, RangeDeserializerBuilder};
-    /// fn main() -> Result<(), Error> {
-    ///     let path = format!("{}/tests/temperature.xlsx", env!("CARGO_MANIFEST_DIR"));
+    /// # use calamine::{open_workbook, Data, Error, RangeDeserializerBuilder, Reader, Xlsx};
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/temperature.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
     ///     let range = workbook.worksheet_range("Sheet1")?;
     ///
-    ///     let mut iter = RangeDeserializerBuilder::new()
+    ///     // With `has_headers(false)` the first row is deserialized as data like
+    ///     // any other row, instead of being read as headers.
+    ///     let rows = RangeDeserializerBuilder::new()
     ///         .has_headers(false)
-    ///         .from_range(&range)?;
+    ///         .from_range::<_, Vec<Data>>(&range)?
+    ///         .collect::<Result<Vec<_>, _>>()?;
     ///
-    ///     if let Some(result) = iter.next() {
-    ///         let row: Vec<Data> = result?;
-    ///         assert_eq!(row, [Data::from("label"), Data::from("value")]);
-    ///     } else {
-    ///         return Err(From::from("expected at least three records but got none"));
+    ///     for row in &rows {
+    ///         println!("{row:?}");
     ///     }
-    ///
-    ///     if let Some(result) = iter.next() {
-    ///         let row: Vec<Data> = result?;
-    ///         assert_eq!(row, [Data::from("celsius"), Data::from(22.2222)]);
-    ///     } else {
-    ///         return Err(From::from("expected at least three records but got one"));
-    ///     }
-    ///
-    ///     Ok(())
-    /// }
+    /// #
+    /// #     assert_eq!(rows.len(), 3);
+    /// #     assert_eq!(rows[0], [Data::from("label"), Data::from("value")]);
+    /// #     assert_eq!(rows[1], [Data::from("celsius"), Data::from(22.2222)]);
+    /// #
+    /// #     Ok(())
+    /// # }
     /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// [String("label"), String("value")]
+    /// [String("celsius"), Float(22.2222)]
+    /// [String("fahrenheit"), Float(72.0)]
+    /// ```
+    ///
     pub fn has_headers(&mut self, yes: bool) -> &mut Self {
         if yes {
             self.headers = Headers::All;
@@ -151,28 +165,47 @@ impl RangeDeserializerBuilder<'static, &'static str> {
 }
 
 impl<'h, H: AsRef<str> + Clone + 'h> RangeDeserializerBuilder<'h, H> {
-    /// Build a `RangeDeserializer` from this configuration and keep only selected headers.
+    /// Build a `RangeDeserializer` from this configuration and keep only
+    /// selected headers.
+    ///
+    /// # Parameters
+    ///
+    /// - `headers`: The header names to keep, in deserialization order. Each
+    ///   name must match a value in the header row of the range, otherwise
+    ///   deserialization fails with [`DeError::HeaderNotFound`].
+    /// - `H`: Any string like type, such as `&str` or `String`.
     ///
     /// # Example
     ///
     /// ```
-    /// # use calamine::{open_workbook, Error, Xlsx, Reader, RangeDeserializerBuilder};
-    /// fn main() -> Result<(), Error> {
-    ///     let path = format!("{}/tests/temperature.xlsx", env!("CARGO_MANIFEST_DIR"));
+    /// # use calamine::{open_workbook, Error, RangeDeserializerBuilder, Reader, Xlsx};
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/temperature.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
     ///     let range = workbook.worksheet_range("Sheet1")?;
-    ///     let mut iter = RangeDeserializerBuilder::with_headers(&["value", "label"]).from_range(&range)?;
     ///
-    ///     if let Some(result) = iter.next() {
-    ///         let (value, label): (f64, String) = result?;
-    ///         assert_eq!(label, "celsius");
-    ///         assert_eq!(value, 22.2222);
+    ///     // Dersialize only the selected headers, in the given order:
+    ///     // here (value, label) instead of the sheet's (label, value).
+    ///     let rows = RangeDeserializerBuilder::with_headers(&["value", "label"])
+    ///         .from_range::<_, (f64, String)>(&range)?
+    ///         .collect::<Result<Vec<_>, _>>()?;
     ///
-    ///         Ok(())
-    ///     } else {
-    ///         Err(From::from("expected at least one record but got none"))
+    ///     for (value, label) in &rows {
+    ///         println!("{label}: {value}");
     ///     }
-    /// }
+    /// #     assert_eq!(rows.len(), 2);
+    /// #     assert_eq!(rows[0], (22.2222, "celsius".to_string()));
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// celsius: 22.2222
+    /// fahrenheit: 72
     /// ```
     pub fn with_headers(headers: &'h [H]) -> Self {
         RangeDeserializerBuilder {
@@ -182,27 +215,55 @@ impl<'h, H: AsRef<str> + Clone + 'h> RangeDeserializerBuilder<'h, H> {
 
     /// Build a `RangeDeserializer` from this configuration.
     ///
+    /// # Parameters
+    ///
+    /// - `range`: The [`Range`] of cells to deserialize.
+    /// - `T`: The cell type of the range, usually [`Data`] or
+    ///   [`DataRef`](crate::DataRef). Any type implementing
+    ///   [`ToCellDeserializer`] can be used.
+    /// - `D`: The type of each row deserializes into, for example a struct
+    ///   deriving [`serde::Deserialize`] or a tuple of primitives.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DeError`] if the header row cannot be deserialized, or if
+    /// a header request with
+    /// [`with_headers()`](RangeDeserializerBuilder::with_headers) is missing
+    /// from the range.
+    ///
     /// # Example
     ///
     /// ```
-    /// # use calamine::{open_workbook, Error, Xlsx, Reader, RangeDeserializerBuilder};
-    /// fn main() -> Result<(), Error> {
-    ///     let path = format!("{}/tests/temperature.xlsx", env!("CARGO_MANIFEST_DIR"));
+    /// # use calamine::{open_workbook, Error, RangeDeserializerBuilder, Reader, Xlsx};
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/temperature.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
     ///     let range = workbook.worksheet_range("Sheet1")?;
-    ///     let mut iter = RangeDeserializerBuilder::new().from_range(&range)?;
     ///
-    ///     if let Some(result) = iter.next() {
-    ///         let (label, value): (String, f64) = result?;
-    ///         assert_eq!(label, "celsius");
-    ///         assert_eq!(value, 22.2222);
+    ///     // Dersialize only the selected headers, in the given order:
+    ///     // here (value, label) instead of the sheet's (label, value).
+    ///     let rows = RangeDeserializerBuilder::with_headers(&["value", "label"])
+    ///         .from_range::<_, (f64, String)>(&range)?
+    ///         .collect::<Result<Vec<_>, _>>()?;
     ///
-    ///         Ok(())
-    ///     } else {
-    ///         Err(From::from("expected at least one record but got none"))
+    ///     for (value, label) in &rows {
+    ///         println!("{label}: {value}");
     ///     }
-    /// }
+    /// #     assert_eq!(rows.len(), 2);
+    /// #     assert_eq!(rows[0], (22.2222, "celsius".to_string()));
+    /// #     Ok(())
+    /// # }
     /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// celsius: 22.2222
+    /// fahrenheit: 72
+    /// ```
+    ///
     pub fn from_range<'cell, T, D>(
         &self,
         range: &'cell Range<T>,
@@ -453,11 +514,54 @@ where
 {
     /// Construct a deserializer for a single row.
     ///
-    /// - `column_indexes` – the column positions to expose, in order.
-    /// - `headers` – optional header names parallel to `column_indexes`. When
+    /// This is a low-level API. Most users should prefer
+    /// [`RangeDeserializer`], which iterates over the rows of a [`Range`]
+    /// and constructs a `RowDeserializer` for each row internally.
+    ///
+    /// # Parameters
+    ///
+    /// - `column_indexes` – The column positions to expose, in order.
+    /// - `headers` – Optional header names parallel to `column_indexes`. When
     ///   present, the struct/map deserialization is driven by `visit_map`.
-    /// - `cells` – the full row slice (indexed by `column_indexes`).
+    /// - `cells` – The full row slice (indexed by `column_indexes`).
     /// - `pos` – `(row, col)` position used in error reporting.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Data, Error, Reader, RowDeserializer, Xlsx};
+    /// # use serde::Deserialize;
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/temperature.xlsx";
+    ///
+    ///     // Open the workbook and read the first worksheet.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///     let range = workbook.worksheet_range("Sheet1")?;
+    ///
+    ///     // Take the first data row below the header and the column
+    ///     // positions to expose.
+    ///     let row: &[Data] = range.rows().nth(1).unwrap();
+    ///     let column_indexes = [0, 1];
+    ///
+    ///     // Deserialize the row of cells without the headers. The last argument is
+    ///     // the row's position, used in error messages.
+    ///     let de = RowDeserializer::new(&column_indexes, None, row, (1, 0));
+    ///     let (label, value): (String, f64) = Deserialize::deserialize(de)?;
+    ///
+    ///     println!("{label}: {value}");
+    /// #     assert_eq!(label, "celsius");
+    /// #     assert_eq!(value, 22.2222);
+    /// #
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// celsius: 22.2222
+    /// ```
     pub fn new(
         column_indexes: &'header [usize],
         headers: Option<&'header [String]>,
