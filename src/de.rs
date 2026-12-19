@@ -917,7 +917,9 @@ mod tests {
     }
 
     #[test]
-    fn test_deserialize_int_rejects_values_it_cannot_hold() {
+    fn test_all_deserialize_int_rejects_values_it_cannot_hold() {
+        // Test that a cell whose value the target integer type cannot hold
+        // returns an error instead of wrapping, truncating or saturating.
         use crate::ToCellDeserializer;
         use serde::Deserialize;
 
