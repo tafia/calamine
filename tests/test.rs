@@ -4621,6 +4621,19 @@ fn test_xlsx_inline_str_cdata() {
 }
 
 #[test]
+fn test_xlsx_cell_values_and_formulas_in_cdata() {
+    // Test plain text, CDATA and mixed content in <v> and <f>. See issue #877.
+    let mut excel: Xlsx<_> = wb("cell_cdata.xlsx");
+    let values = excel.worksheet_range("Sheet1").unwrap();
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    for row in 0..3 {
+        assert_eq!(values.get_value((row, 0)), Some(&Float(42.0)));
+        assert_eq!(values.get_value((row, 1)), Some(&Float(43.0)));
+        assert_eq!(formulas.get_value((row, 1)).unwrap(), "A1+1");
+    }
+}
+
+#[test]
 fn test_xls_formula_date_format() {
     let mut wb: Xls<_> = wb("formula-date-format.xls");
     let range = wb.worksheet_range("Sheet1").unwrap();

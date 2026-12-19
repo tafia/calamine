@@ -774,38 +774,37 @@ where
             xml.read_to_end_into(e.name(), &mut bufs.xml)?;
             DataRef::Empty
         }
-        "v" => match type_attr {
-            Some("n") | Some("s") | Some("b") | None => {
-                // These types are always plain ASCII (no CR/LF or entities), so we can
-                // parse directly from raw bytes, skipping `xml10_content()` + String
-                bufs.xml.clear();
-                let val = match xml.read_event_into(&mut bufs.xml)? {
-                    Event::Text(t) => read_v(ctx, t.as_ref(), style_attr, type_attr)?,
-                    Event::End(end) if end.name() == e.name() => return Ok(DataRef::Empty),
-                    Event::Eof => return Err(XlsxError::XmlEof("v")),
-                    _ => DataRef::Empty,
-                };
-                bufs.xml.clear();
-                xml.read_to_end_into(e.name(), &mut bufs.xml)?;
-                val
-            }
-            _ => {
-                // Types that may contain entities, or need owned Strings (eg: "str", "d",
-                // or an "e" error value that isn't recognised)
-                bufs.value.clear();
-                loop {
-                    bufs.xml.clear();
-                    match xml.read_event_into(&mut bufs.xml)? {
-                        Event::Text(t) => bufs.value.push_str(&t.xml10_content()),
-                        Event::GeneralRef(e) => unescape_entity_to_buffer(&e, &mut bufs.value)?,
-                        Event::End(end) if end.name() == e.name() => break,
-                        Event::Eof => return Err(XlsxError::XmlEof("v")),
-                        _ => (),
-                    }
+        "v" => {
+            bufs.xml.clear();
+            let mut event = xml.read_event_into(&mut bufs.xml)?;
+            bufs.value.clear();
+
+            // Parse a single ASCII value directly, but keep the first text
+            // fragment if more content follows (for example a CDATA section).
+            if let (Some("n" | "s" | "b") | None, Event::Text(t)) = (type_attr, &event) {
+                bufs.str_inner.clear();
+                let next = xml.read_event_into(&mut bufs.str_inner)?;
+                if matches!(&next, Event::End(end) if end.name() == e.name()) {
+                    return read_v(ctx, t.as_ref(), style_attr, type_attr);
                 }
-                read_v(ctx, &bufs.value, style_attr, type_attr)?
+                bufs.value.push_str(&t.xml10_content());
+                event = next;
             }
-        },
+
+            loop {
+                match event {
+                    Event::Text(t) => bufs.value.push_str(&t.xml10_content()),
+                    Event::CData(t) => bufs.value.push_str(&t.xml10_content()),
+                    Event::GeneralRef(e) => unescape_entity_to_buffer(&e, &mut bufs.value)?,
+                    Event::End(end) if end.name() == e.name() => break,
+                    Event::Eof => return Err(XlsxError::XmlEof("v")),
+                    _ => (),
+                }
+                bufs.xml.clear();
+                event = xml.read_event_into(&mut bufs.xml)?;
+            }
+            read_v(ctx, &bufs.value, style_attr, type_attr)?
+        }
         "f" => {
             bufs.xml.clear();
             xml.read_to_end_into(e.name(), &mut bufs.xml)?;
@@ -893,6 +892,7 @@ where
             loop {
                 match xml.read_event_into(&mut f_buf)? {
                     Event::Text(t) => f.push_str(&t.xml10_content()),
+                    Event::CData(t) => f.push_str(&t.xml10_content()),
                     Event::GeneralRef(e) => unescape_entity_to_buffer(&e, &mut f)?,
                     Event::End(end) if end.name() == e.name() => break,
                     Event::Eof => return Err(XlsxError::XmlEof("f")),
