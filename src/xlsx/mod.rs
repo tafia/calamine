@@ -1934,22 +1934,18 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     ///
     pub fn table_by_name(&mut self, table_name: &str) -> Result<Table<Data>, XlsxError> {
-        let TableMetadata {
+        let Table {
             name,
             sheet_name,
             columns,
-            dimensions,
-        } = self.get_table_meta(table_name)?;
-        let tbl_rng = match dimensions {
-            Some(Dimensions { start, end }) => self.worksheet_range(&sheet_name)?.range(start, end),
-            None => Range::empty(),
-        };
+            data,
+        } = self.table_by_name_ref(table_name)?;
 
         Ok(Table {
             name,
             sheet_name,
             columns,
-            data: tbl_rng,
+            data: into_owned_range(data),
         })
     }
 
@@ -1959,6 +1955,8 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// table will contain an borrowed/referenced copy of the worksheet data in
     /// the table range. This is more efficient than [`Xlsx::table_by_name()`]
     /// for large tables.
+    /// The table's own bounds determine its data rows, regardless of the
+    /// worksheet header set by [`Reader::with_header_row()`].
     ///
     /// # Parameters
     ///
@@ -2016,9 +2014,9 @@ impl<RS: Read + Seek> Xlsx<RS> {
             dimensions,
         } = self.get_table_meta(table_name)?;
         let tbl_rng = match dimensions {
-            Some(Dimensions { start, end }) => {
-                self.worksheet_range_ref(&sheet_name)?.range(start, end)
-            }
+            Some(Dimensions { start, end }) => self
+                .read_worksheet_range_ref(&sheet_name, HeaderRow::FirstNonEmptyRow)?
+                .range(start, end),
             None => Range::empty(),
         };
 
@@ -2893,13 +2891,7 @@ impl<RS: Read + Seek> Reader<RS> for Xlsx<RS> {
     }
 
     fn worksheet_range(&mut self, name: &str) -> Result<Range<Data>, XlsxError> {
-        let rge = self.worksheet_range_ref(name)?;
-        let inner = rge.inner.into_iter().map(|v| v.into()).collect();
-        Ok(Range {
-            start: rge.start,
-            end: rge.end,
-            inner,
-        })
+        self.worksheet_range_ref(name).map(into_owned_range)
     }
 
     fn worksheet_formula(&mut self, name: &str) -> Result<Range<String>, XlsxError> {
@@ -2960,7 +2952,24 @@ impl<RS: Read + Seek> Reader<RS> for Xlsx<RS> {
 
 impl<RS: Read + Seek> ReaderRef<RS> for Xlsx<RS> {
     fn worksheet_range_ref<'a>(&'a mut self, name: &str) -> Result<Range<DataRef<'a>>, XlsxError> {
-        let header_row = self.options.header_row;
+        self.read_worksheet_range_ref(name, self.options.header_row)
+    }
+}
+
+fn into_owned_range(range: Range<DataRef<'_>>) -> Range<Data> {
+    Range {
+        start: range.start,
+        end: range.end,
+        inner: range.inner.into_iter().map(Data::from).collect(),
+    }
+}
+
+impl<RS: Read + Seek> Xlsx<RS> {
+    fn read_worksheet_range_ref(
+        &mut self,
+        name: &str,
+        header_row: HeaderRow,
+    ) -> Result<Range<DataRef<'_>>, XlsxError> {
         let mut cell_reader = match self.worksheet_cells_reader(name) {
             Ok(reader) => reader,
             Err(XlsxError::NotAWorksheet(typ)) => {

@@ -3076,6 +3076,29 @@ fn test_xlsx_empty_tables() {
 }
 
 #[test]
+fn test_xlsx_table_data_with_worksheet_header_row() {
+    // Test that selecting a worksheet header does not discard rows from a named table.
+    let mut excel: Xlsx<_> = wb("table_header_totals_rows.xlsx");
+    excel.load_tables().unwrap();
+    excel.with_header_row(HeaderRow::Row(2));
+    assert_eq!(
+        excel.worksheet_range_at(0).unwrap().unwrap().start(),
+        Some((2, 0))
+    );
+
+    let table = excel.table_by_name("Table1").unwrap();
+    range_eq!(table.data(), [[Float(1.0)], [Float(2.0)]]);
+
+    let table = excel.table_by_name_ref("Table1").unwrap();
+    range_eq!(table.data(), [[DataRef::Float(1.0)], [DataRef::Float(2.0)]]);
+
+    assert_eq!(
+        excel.worksheet_range_at(0).unwrap().unwrap().start(),
+        Some((2, 0))
+    );
+}
+
+#[test]
 fn test_xlsx_table_header_and_totals_rows() {
     // Test that the header and totals rows of a table are left out of its
     // data, and that a table with no data rows, or with counts larger than
