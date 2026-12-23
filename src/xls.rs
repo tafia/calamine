@@ -1177,9 +1177,8 @@ fn parse_mul_rk(
     let col_first = read_u16(&r[2..]);
     let col_last = read_u16(&r[r.len() - 2..]);
 
-    // Widen the column difference before adding one so a full u16 range does
-    // not overflow, and reject inverted column bounds using the existing length
-    // error variant without introducing a new public XlsError variant.
+    // Widen the column difference before addition so a full u16 range does
+    // not overflow.
     let Some(col_count) = col_last
         .checked_sub(col_first)
         .map(|diff| usize::from(diff) + 1)
@@ -1463,8 +1462,7 @@ fn read_rich_extended_string(
         r.need_len(4, "rich extended string")?;
         // Per MS-XLS 2.5.293, cbExtRst is a signed 32-bit integer that must be
         // non-negative. Reject negative values immediately without sign-extending
-        // i32 to usize, returning the same ContinueRecordTooShort error that
-        // Record::skip produces when extended-string data is insufficient.
+        // i32 to usize.
         cb_ext_rst =
             usize::try_from(read_i32(r.data)).map_err(|_| XlsError::ContinueRecordTooShort)?;
         r.data = &r.data[4..];
