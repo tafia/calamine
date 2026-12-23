@@ -1388,6 +1388,54 @@ impl<T: CellType> Range<T> {
         }
     }
 
+    /// Consume the `Range` and iterate over its rows as owned vectors.
+    ///
+    /// Cell values are moved into each row without cloning. Empty ranges yield no rows.
+    ///
+    /// # Examples
+    ///
+    /// An example of using an `IntoRows` iterator with a calamine `Range`.
+    ///
+    /// ```
+    /// use calamine::{Cell, Data, Range};
+    ///
+    /// let cells = vec![
+    ///     Cell::new((1, 1), Data::Int(1)),
+    ///     Cell::new((1, 2), Data::Int(2)),
+    ///     Cell::new((3, 1), Data::Int(3)),
+    /// ];
+    ///
+    /// // Create a Range from the cells.
+    /// let range = Range::from_sparse(cells).unwrap();
+    ///
+    /// // Consume the range and iterate over its owned rows.
+    /// for (row_num, row) in range.into_rows().enumerate() {
+    ///     for (col_num, data) in row.iter().enumerate() {
+    ///         // Print the data in each cell of the row.
+    ///         println!("({row_num}, {col_num}): {data}");
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// Output in relative coordinates:
+    ///
+    /// ```text
+    /// (0, 0): 1
+    /// (0, 1): 2
+    /// (1, 0):
+    /// (1, 1):
+    /// (2, 0): 3
+    /// (2, 1):
+    /// ```
+    pub fn into_rows(self) -> IntoRows<T> {
+        // An empty range has no cells, so a nonzero width still yields no rows.
+        let width = self.width().max(1);
+        IntoRows {
+            inner: self.inner.into_iter(),
+            width,
+        }
+    }
+
     /// Get an iterator over the used cells in a `Range`.
     ///
     /// This method returns an iterator over the used cells in a range. The
@@ -1981,6 +2029,34 @@ impl<'a, T: 'a + CellType> DoubleEndedIterator for Rows<'a, T> {
 }
 
 impl<'a, T: 'a + CellType> ExactSizeIterator for Rows<'a, T> {}
+
+/// An iterator over the owned rows of a [`Range`].
+///
+/// Created by [`Range::into_rows`].
+#[derive(Clone, Debug)]
+pub struct IntoRows<T: CellType> {
+    inner: std::vec::IntoIter<T>,
+    width: usize,
+}
+
+impl<T: CellType> Iterator for IntoRows<T> {
+    type Item = Vec<T>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.inner.len() == 0 {
+            None
+        } else {
+            Some(self.inner.by_ref().take(self.width).collect())
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let rows = self.inner.len() / self.width;
+        (rows, Some(rows))
+    }
+}
+
+impl<T: CellType> ExactSizeIterator for IntoRows<T> {}
 
 // -----------------------------------------------------------------------
 // The `Table` struct.
