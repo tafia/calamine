@@ -283,7 +283,7 @@ impl FromStr for CellErrorType {
     }
 }
 
-type Tables = Option<Vec<(String, String, Vec<String>, Option<Dimensions>)>>;
+type Tables = Option<Vec<TableMetadata>>;
 
 /// A struct representing xml zipped excel file
 /// Xlsx, Xlsm, Xlam
@@ -297,7 +297,7 @@ pub struct Xlsx<RS> {
     strings: Vec<String>,
     /// Sheets paths
     sheets: Vec<(String, String)>,
-    /// Tables: Name, Sheet, Columns, Data dimensions
+    /// Tables, once they have been loaded
     tables: Tables,
     /// Cell (number) formats
     formats: Vec<CellFormat>,
@@ -937,12 +937,15 @@ impl<RS: Read + Seek> Xlsx<RS> {
                     _ => None,
                 };
 
-                new_tables.push((
-                    table_meta.display_name,
-                    sheet_name.clone(),
-                    column_names,
-                    dims,
-                ));
+                new_tables.push(TableMetadata {
+                    name: table_meta.display_name,
+                    sheet_name: sheet_name.clone(),
+                    columns: column_names,
+                    full_dimensions: table_dims,
+                    dimensions: dims,
+                    has_header_row: table_meta.header_row_count > 0,
+                    has_totals_row: table_meta.totals_row_count > 0,
+                });
             }
         }
         self.tables = Some(new_tables);
@@ -1475,22 +1478,17 @@ impl<RS: Read + Seek> Xlsx<RS> {
 
     #[inline]
     fn get_table_meta(&self, table_name: &str) -> Result<TableMetadata, XlsxError> {
-        let match_table_meta = self
+        let table_meta = self
             .tables
             .as_ref()
             .expect("Tables must be loaded before they are referenced")
             .iter()
-            .find(|(table, ..)| table == table_name)
+            .find(|table| table.name == table_name)
             .ok_or_else(|| XlsxError::TableNotFound(table_name.into()))?;
-
-        let name = match_table_meta.0.to_owned();
-        let sheet_name = match_table_meta.1.clone();
-        let columns = match_table_meta.2.clone();
-        let dimensions = match_table_meta.3;
 
         // The table's data range is allocated in full when it is read, so check
         // its size first.
-        if let Some(dimensions) = dimensions {
+        if let Some(dimensions) = table_meta.dimensions {
             if dimensions.len() > MAX_CELLS as u64 {
                 return Err(XlsxError::CellLimitExceeded {
                     requested: usize::try_from(dimensions.len()).unwrap_or(usize::MAX),
@@ -1499,12 +1497,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
             }
         }
 
-        Ok(TableMetadata {
-            name,
-            sheet_name,
-            columns,
-            dimensions,
-        })
+        Ok(table_meta.clone())
     }
 
     /// Load the worksheet tables from the XLSX file.
@@ -1587,7 +1580,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
             .as_ref()
             .expect("Tables must be loaded before they are referenced")
             .iter()
-            .map(|(name, ..)| name)
+            .map(|table| &table.name)
             .collect()
     }
 
@@ -1650,8 +1643,8 @@ impl<RS: Read + Seek> Xlsx<RS> {
             .as_ref()
             .expect("Tables must be loaded before they are referenced")
             .iter()
-            .filter(|(_, sheet, ..)| sheet == sheet_name)
-            .map(|(name, ..)| name)
+            .filter(|table| table.sheet_name == sheet_name)
+            .map(|table| &table.name)
             .collect()
     }
 
@@ -1714,7 +1707,10 @@ impl<RS: Read + Seek> Xlsx<RS> {
             name,
             sheet_name,
             columns,
+            full_dimensions,
             dimensions,
+            has_header_row,
+            has_totals_row,
         } = self.get_table_meta(table_name)?;
         let tbl_rng = match dimensions {
             Some(Dimensions { start, end }) => self.worksheet_range(&sheet_name)?.range(start, end),
@@ -1726,6 +1722,9 @@ impl<RS: Read + Seek> Xlsx<RS> {
             sheet_name,
             columns,
             data: tbl_rng,
+            full_dimensions,
+            has_header_row,
+            has_totals_row,
         })
     }
 
@@ -1789,7 +1788,10 @@ impl<RS: Read + Seek> Xlsx<RS> {
             name,
             sheet_name,
             columns,
+            full_dimensions,
             dimensions,
+            has_header_row,
+            has_totals_row,
         } = self.get_table_meta(table_name)?;
         let tbl_rng = match dimensions {
             Some(Dimensions { start, end }) => {
@@ -1803,6 +1805,9 @@ impl<RS: Read + Seek> Xlsx<RS> {
             sheet_name,
             columns,
             data: tbl_rng,
+            full_dimensions,
+            has_header_row,
+            has_totals_row,
         })
     }
 
@@ -2328,11 +2333,17 @@ where
     Ok(hyperlinks)
 }
 
+#[derive(Clone)]
 struct TableMetadata {
     name: String,
     sheet_name: String,
     columns: Vec<String>,
+    // The range of the whole table, including any header or totals rows.
+    full_dimensions: Dimensions,
+    // The range of the data rows, or `None` for a table without data rows.
     dimensions: Option<Dimensions>,
+    has_header_row: bool,
+    has_totals_row: bool,
 }
 
 struct InnerTableMetadata {
