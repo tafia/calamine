@@ -625,18 +625,10 @@ pub trait DataType {
     #[cfg(feature = "chrono")]
     #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     fn as_duration(&self) -> Option<chrono::Duration> {
-        use chrono::Timelike;
-
         if self.is_datetime() {
             self.get_datetime().and_then(|dt| dt.as_duration())
         } else if self.is_duration_iso() {
-            // need replace in the future to something like chrono::Duration::from_str()
-            // https://github.com/chronotope/chrono/issues/579
-            self.as_time().map(|t| {
-                chrono::Duration::nanoseconds(
-                    t.num_seconds_from_midnight() as i64 * 1_000_000_000 + t.nanosecond() as i64,
-                )
-            })
+            self.get_duration_iso().and_then(parse_duration_iso)
         } else {
             None
         }
@@ -660,6 +652,59 @@ pub trait DataType {
         }
         .flatten()
     }
+}
+
+/// Parses an ISO 8601 duration as stored in the ODS `office:time-value`
+/// attribute, such as `PT36H00M00S` or `-PT01H30M00.5S`. The hours are not
+/// limited to a day. Days are accepted, but years and months are not because
+/// their length varies.
+#[cfg(feature = "chrono")]
+fn parse_duration_iso(value: &str) -> Option<chrono::Duration> {
+    const NANOS_PER_SECOND: i64 = 1_000_000_000;
+
+    fn number(digits: &str) -> Option<i64> {
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    }
+
+    let (negative, value) = match value.strip_prefix('-') {
+        Some(value) => (true, value),
+        None => (false, value),
+    };
+    let value = value.strip_prefix('P')?;
+    let (days, mut time) = value.split_once('T').unwrap_or((value, ""));
+
+    let mut seconds: i64 = 0;
+    if !days.is_empty() {
+        seconds = number(days.strip_suffix('D')?)?.checked_mul(DAY_SECONDS as i64)?;
+    }
+    for (unit, unit_seconds) in [('H', HOUR_SECONDS as i64), ('M', MINUTE_SECONDS as i64)] {
+        if let Some((digits, rest)) = time.split_once(unit) {
+            seconds = seconds.checked_add(number(digits)?.checked_mul(unit_seconds)?)?;
+            time = rest;
+        }
+    }
+
+    let mut nanos: i64 = 0;
+    if !time.is_empty() {
+        let time = time.strip_suffix('S')?;
+        let (whole, fraction) = time.split_once('.').unwrap_or((time, ""));
+        seconds = seconds.checked_add(number(whole)?)?;
+        if !fraction.is_empty() {
+            if !fraction.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            // Keep nanosecond precision and ignore any further digits.
+            let fraction = &fraction[..fraction.len().min(9)];
+            nanos = number(fraction)? * 10_i64.pow(9 - fraction.len() as u32);
+        }
+    }
+
+    let total = seconds.checked_mul(NANOS_PER_SECOND)?.checked_add(nanos)?;
+    let total = if negative { -total } else { total };
+    Some(chrono::Duration::nanoseconds(total))
 }
 
 impl<'a> From<DataRef<'a>> for Data {
@@ -1087,6 +1132,31 @@ mod date_tests {
                 NaiveTime::from_hms_opt(0, 0, 0).unwrap(),
             ))
         );
+    }
+
+    // Test that ISO durations of a day or more, and negative ones, convert to
+    // a duration.
+    #[test]
+    fn test_ods_iso_durations_as_duration() {
+        use chrono::Duration;
+
+        let test_data = vec![
+            ("PT10H10M10S", Some(Duration::seconds(36_610))),
+            ("PT24H00M00S", Some(Duration::hours(24))),
+            ("PT36H30M00S", Some(Duration::minutes(36 * 60 + 30))),
+            ("-PT01H30M00S", Some(Duration::minutes(-90))),
+            ("PT00H00M01.5S", Some(Duration::milliseconds(1_500))),
+            ("P2DT1H", Some(Duration::hours(49))),
+            ("PT90M", Some(Duration::minutes(90))),
+            ("P1M", None),
+            ("PT1X", None),
+            ("10:00:00", None),
+        ];
+
+        for (value, expected) in test_data {
+            let data = Data::DurationIso(value.to_string());
+            assert_eq!(data.as_duration(), expected, "duration {value}");
+        }
     }
 }
 
