@@ -6370,6 +6370,16 @@ fn test_all_zip_local_header_mismatch_vba() {
 }
 
 #[test]
+fn test_xlsx_zip_local_header_time_mismatch() {
+    // Test that a file whose zip local headers have a different last modified
+    // time than the central directory can be read. See issue #844.
+    let mut excel: Xlsx<_> = wb("zip_time_mismatch.xlsx");
+    let range = excel.worksheet_range("Sheet1").unwrap();
+
+    assert_eq!(range.get_value((0, 0)), Some(&String("label".to_string())));
+}
+
+#[test]
 #[should_panic(expected = "invalid range bounds")]
 fn test_all_range_new_end_column_before_start() {
     // Test that a range whose end column is before its start column panics,
