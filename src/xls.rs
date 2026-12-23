@@ -1376,7 +1376,15 @@ fn parse_format(
     // precedence over the built-in format with the same id.
     let ifmt = read_u16(r.data);
 
-    let s = parse_string(&r.data[2..], encoding, biff)?;
+    // BIFF8 stores the format string as an `XLUnicodeString` with a 16-bit
+    // length. Earlier versions store a byte string with an 8-bit length.
+    let s = match biff {
+        Biff::Biff8 => parse_string(&r.data[2..], encoding, biff)?,
+        Biff::Biff2 | Biff::Biff3 | Biff::Biff4 | Biff::Biff5 => {
+            r.data = &r.data[2..];
+            parse_short_string(r, encoding, biff)?
+        }
+    };
     Ok((ifmt, detect_custom_number_format(&s)))
 }
 

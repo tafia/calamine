@@ -3784,6 +3784,19 @@ fn test_xls_malformed_format() {
 }
 
 #[test]
+fn test_xls_biff5_format_string_length() {
+    // Test that BIFF5 Format records are read with an 8-bit string length so
+    // that a "GENERAL" format isn't truncated and its numbers aren't read as
+    // dates. See issue #870.
+    let mut xls: Xls<_> = wb("malformed_format.xls");
+    let range = xls.worksheet_range_at(0).unwrap().unwrap();
+
+    assert_eq!(range.get((1, 0)), Some(&Int(1)));
+    assert_eq!(range.get((1, 7)), Some(&Int(8)));
+    assert!(range.used_cells().all(|(_, _, c)| !c.is_datetime()));
+}
+
+#[test]
 fn test_xls_oom_allocation() {
     // Test that xls files with bogus allocation sizes open or fail with a Cfb
     // error instead of exhausting memory.
