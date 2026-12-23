@@ -2369,6 +2369,19 @@ fn test_xls_formula_references() {
 }
 
 #[test]
+fn test_xls_formula_ptg_mem_tokens() {
+    // Test that formulas with a reference subexpression behind a PtgMemFunc
+    // token, such as intersections and unions, are read from xls formulas. The
+    // file was written by LibreOffice.
+    let mut excel: Xls<_> = wb("formula_ptg_mem.xls");
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    range_eq!(
+        formulas,
+        [["A1:C3 B1:B3"], ["SUM((A1,B2))"], ["SUM(A1:A3 A2:C2)"],]
+    );
+}
+
+#[test]
 fn test_xls_formula_sheet_names() {
     // Test that sheet names in xls formulas are quoted when Excel quotes them.
     let mut excel: Xls<_> = wb("formula_sheet_names.xls");
