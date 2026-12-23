@@ -25,6 +25,62 @@ struct SharedFormula {
     range: Dimensions,
 }
 
+#[derive(Clone, Debug)]
+struct ArrayFormula {
+    formula: String,
+    range: Dimensions,
+    dynamic: bool,
+}
+
+impl ArrayFormula {
+    fn into_metadata(self) -> FormulaMetadata {
+        let ArrayFormula {
+            formula,
+            range,
+            dynamic,
+        } = self;
+        if dynamic {
+            FormulaMetadata::Dynamic { range, formula }
+        } else {
+            FormulaMetadata::Array { range, formula }
+        }
+    }
+}
+
+/// Workbook metadata for the cells of the worksheets.
+#[derive(Debug, Default)]
+pub(crate) struct CellMetadata {
+    // Whether each cell metadata record marks a dynamic array formula, indexed
+    // by the 1-based `cm` attribute of a cell minus 1.
+    pub(crate) dynamic_arrays: Vec<bool>,
+
+    // The errors stored as rich values, by the 1-based `vm` attribute of a
+    // cell.
+    pub(crate) rich_errors: HashMap<usize, CellErrorType>,
+}
+
+impl CellMetadata {
+    // Return whether the `cm` attribute of a cell marks a dynamic array formula.
+    fn is_dynamic_array(&self, cm_attr: Option<&str>) -> bool {
+        cm_attr
+            .and_then(|cm| atoi_simd::parse::<usize, true, false>(cm.as_bytes()).ok())
+            .and_then(|cm| cm.checked_sub(1))
+            .and_then(|index| self.dynamic_arrays.get(index).copied())
+            .unwrap_or(false)
+    }
+
+    // Return the error of an error cell whose `vm` attribute refers to an error
+    // stored as a rich value. Excel stores newer errors, such as `#SPILL!`, in
+    // this way with `#VALUE!` as the cached value of the cell.
+    fn rich_error(&self, type_attr: Option<&str>, vm_attr: Option<&str>) -> Option<CellErrorType> {
+        if type_attr != Some("e") {
+            return None;
+        }
+        let vm = atoi_simd::parse::<usize, true, false>(vm_attr?.as_bytes()).ok()?;
+        self.rich_errors.get(&vm).cloned()
+    }
+}
+
 /// Workbook-level context used when reading cell values.
 struct WorkbookContext<'a> {
     strings: &'a [String],
@@ -53,7 +109,7 @@ impl ValueBufs {
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum XlsxFormulaMetadata {
-    /// Ordinary, non-shared formula.
+    /// Ordinary formula that isn't a shared or array formula.
     Normal {
         /// Formula text.
         formula: String,
@@ -74,13 +130,36 @@ pub enum XlsxFormulaMetadata {
         /// Shared formula index (`si`). Shared formula indices are worksheet-local.
         shared_index: usize,
     },
+
+    /// Array formula, also known as a Ctrl+Shift+Enter (CSE) formula.
+    ///
+    /// The formula is returned for every cell of its range.
+    Array {
+        /// The cell range of the array formula. The formula is entered in the
+        /// top-left cell of the range.
+        range: Dimensions,
+        /// Formula text.
+        formula: String,
+    },
+
+    /// Dynamic array formula, whose result spills from the cell where it is
+    /// entered into the cells below and to the right.
+    ///
+    /// The formula is returned for every cell of its range.
+    Dynamic {
+        /// The cell range that the result spilled into when the file was
+        /// saved. The formula is entered in the top-left cell of the range.
+        range: Dimensions,
+        /// Formula text.
+        formula: String,
+    },
 }
 
 impl XlsxFormulaMetadata {
     /// Return the shared formula index when this record belongs to a shared group.
     pub fn shared_index(&self) -> Option<usize> {
         match self {
-            Self::Normal { .. } => None,
+            Self::Normal { .. } | Self::Array { .. } | Self::Dynamic { .. } => None,
             Self::Shared { shared_index, .. } | Self::SharedDerived { shared_index } => {
                 Some(*shared_index)
             }
@@ -110,12 +189,25 @@ enum FormulaMetadata {
         shared_index: usize,
         translated_formula: Option<String>,
     },
+
+    Array {
+        range: Dimensions,
+        formula: String,
+    },
+
+    Dynamic {
+        range: Dimensions,
+        formula: String,
+    },
 }
 
 impl FormulaMetadata {
     fn formula_text(&self) -> Option<&str> {
         match self {
-            Self::Normal { formula } | Self::Shared { formula, .. } => Some(formula),
+            Self::Normal { formula }
+            | Self::Shared { formula, .. }
+            | Self::Array { formula, .. }
+            | Self::Dynamic { formula, .. } => Some(formula),
             Self::SharedDerived {
                 translated_formula, ..
             } => translated_formula.as_deref(),
@@ -137,6 +229,8 @@ impl FormulaMetadata {
             Self::SharedDerived { shared_index, .. } => {
                 XlsxFormulaMetadata::SharedDerived { shared_index }
             }
+            Self::Array { range, formula } => XlsxFormulaMetadata::Array { range, formula },
+            Self::Dynamic { range, formula } => XlsxFormulaMetadata::Dynamic { range, formula },
         }
     }
 }
@@ -191,7 +285,8 @@ where
     cell_buf: Vec<u8>,
     value_bufs: ValueBufs,
     formulas: HashMap<usize, SharedFormula>,
-    array_formulas: Vec<SharedFormula>,
+    array_formulas: Vec<ArrayFormula>,
+    cell_metadata: Option<&'a CellMetadata>,
 }
 
 impl<'a, RS> XlsxCellReader<'a, RS>
@@ -251,7 +346,15 @@ where
             value_bufs: ValueBufs::new(),
             formulas: HashMap::new(),
             array_formulas: Vec::new(),
+            cell_metadata: None,
         })
+    }
+
+    /// Use the workbook cell metadata to read dynamic array formulas and errors
+    /// stored as rich values.
+    pub(crate) fn with_cell_metadata(mut self, cell_metadata: &'a CellMetadata) -> Self {
+        self.cell_metadata = Some(cell_metadata);
+        self
     }
 
     /// Return the worksheet dimensions declared by the sheet XML.
@@ -274,8 +377,8 @@ where
                     self.col_index = 0;
                 }
                 Ok(Event::Start(c_element)) if c_element.local_name().as_ref() == "c" => {
-                    let (pos_attr, style_attr, type_attr) =
-                        get_attrs!(c_element, "r" => r, "s" => s, "t" => t)?;
+                    let (pos_attr, style_attr, type_attr, vm_attr) =
+                        get_attrs!(c_element, "r" => r, "s" => s, "t" => t, "vm" => vm)?;
                     let pos = if let Some(range) = pos_attr {
                         let (row, col) = get_row_column(range)?;
                         self.col_index = col;
@@ -307,6 +410,12 @@ where
                             Err(e) => return Err(XlsxError::Xml(e)),
                             _ => (),
                         }
+                    }
+                    if let Some(error) = self
+                        .cell_metadata
+                        .and_then(|metadata| metadata.rich_error(type_attr, vm_attr))
+                    {
+                        value = DataRef::Error(error);
                     }
                     self.col_index += 1;
                     return Ok(Some(Cell::new(pos, value)));
@@ -348,8 +457,8 @@ where
                 }
 
                 Ok(Event::Start(c_element)) if c_element.local_name().as_ref() == "c" => {
-                    let (pos_attr, style_attr, type_attr) =
-                        get_attrs!(c_element, "r" => r, "s" => s, "t" => t)?;
+                    let (pos_attr, style_attr, type_attr, vm_attr) =
+                        get_attrs!(c_element, "r" => r, "s" => s, "t" => t, "vm" => vm)?;
 
                     let pos = if let Some(range) = pos_attr {
                         let (row, col) = get_row_column(range)?;
@@ -388,6 +497,12 @@ where
                             _ => (),
                         }
                     }
+                    if let Some(error) = self
+                        .cell_metadata
+                        .and_then(|metadata| metadata.rich_error(type_attr, vm_attr))
+                    {
+                        value = DataRef::Error(error);
+                    }
                     self.col_index += 1;
                     return Ok(Some((Cell::new(pos, value), style_id)));
                 }
@@ -408,10 +523,11 @@ where
     fn read_formula_record(
         xml: &mut XlReader<'_, RS>,
         formulas: &mut HashMap<usize, SharedFormula>,
-        array_formulas: &mut Vec<SharedFormula>,
+        array_formulas: &mut Vec<ArrayFormula>,
         e: &BytesStart<'_>,
         pos: (u32, u32),
         expand_shared_derived: bool,
+        dynamic: bool,
     ) -> Result<Option<FormulaMetadata>, XlsxError> {
         let formula = read_formula(xml, e)?;
 
@@ -469,16 +585,25 @@ where
             };
         }
 
-        // An array formula is stored on the top-left cell of its range, and the
-        // other cells in the range only hold values. Keep the formula so that
-        // it can be returned for those cells too.
-        if t_attr == Some("array") && expand_shared_derived {
-            if let (Some(range), Some(formula)) = (ref_attr, &formula) {
-                array_formulas.push(SharedFormula {
-                    formula: formula.clone(),
-                    range: get_dimension(range)?,
-                });
+        if t_attr == Some("array") {
+            // An array formula without a range only covers its own cell.
+            let range = match ref_attr {
+                Some(range) => get_dimension(range)?,
+                None => Dimensions::new(pos, pos),
+            };
+            let array = ArrayFormula {
+                formula: formula.unwrap_or_default(),
+                range,
+                dynamic,
+            };
+
+            // An array formula is stored on the top-left cell of its range, and
+            // the other cells in the range only hold values. Keep the formula so
+            // that it can be returned for those cells too.
+            if range.start != range.end {
+                array_formulas.push(array.clone());
             }
+            return Ok(Some(array.into_metadata()));
         }
 
         Ok(formula.map(|formula| FormulaMetadata::Normal { formula }))
@@ -486,7 +611,7 @@ where
 
     /// Return the array formula whose range contains `pos`, for a cell that has
     /// no formula of its own.
-    fn array_formula_at(&mut self, pos: (u32, u32)) -> Option<String> {
+    fn array_formula_at(&mut self, pos: (u32, u32)) -> Option<&ArrayFormula> {
         if self.array_formulas.is_empty() {
             return None;
         }
@@ -498,7 +623,6 @@ where
         self.array_formulas
             .iter()
             .find(|array| array.range.contains(pos.0, pos.1))
-            .map(|array| array.formula.clone())
     }
 
     /// Return the next cell record, exposing cached/literal value plus expanded
@@ -522,6 +646,9 @@ where
     /// metadata. Shared formulas are reported semantically as anchors/derived
     /// placements instead of only as expanded text. Derived shared formulas carry
     /// only their shared index, avoiding per-cell formula expansion/allocation.
+    /// An array formula is returned for every cell of its range, as
+    /// [`XlsxFormulaMetadata::Array`] or [`XlsxFormulaMetadata::Dynamic`] with
+    /// the range of the array.
     pub fn next_cell_with_formula_metadata(
         &mut self,
     ) -> Result<Option<XlsxCellFormulaMetadataRecord<'a>>, XlsxError> {
@@ -551,8 +678,17 @@ where
                     self.col_index = 0;
                 }
                 Ok(Event::Start(c_element)) if c_element.local_name().as_ref() == "c" => {
-                    let (pos_attr, style_attr, type_attr) =
-                        get_attrs!(c_element, "r" => r, "s" => s, "t" => t)?;
+                    let (pos_attr, style_attr, type_attr, cm_attr, vm_attr) = get_attrs!(
+                        c_element,
+                        "r" => r,
+                        "s" => s,
+                        "t" => t,
+                        "cm" => cm,
+                        "vm" => vm
+                    )?;
+                    let dynamic = self
+                        .cell_metadata
+                        .is_some_and(|metadata| metadata.is_dynamic_array(cm_attr));
                     let pos = if let Some(range) = pos_attr {
                         let (row, col) = get_row_column(range)?;
                         self.col_index = col;
@@ -573,6 +709,7 @@ where
                                     &e,
                                     pos,
                                     expand_shared_derived,
+                                    dynamic,
                                 )?;
                             }
                             Ok(Event::Start(e)) => {
@@ -596,10 +733,16 @@ where
                             _ => (),
                         }
                     }
-                    if formula.is_none() && expand_shared_derived {
+                    if let Some(error) = self
+                        .cell_metadata
+                        .and_then(|metadata| metadata.rich_error(type_attr, vm_attr))
+                    {
+                        value = DataRef::Error(error);
+                    }
+                    if formula.is_none() {
                         formula = self
                             .array_formula_at(pos)
-                            .map(|formula| FormulaMetadata::Normal { formula });
+                            .map(|array| array.clone().into_metadata());
                     }
                     self.col_index += 1;
                     return Ok(Some(XlsxCellFormulaMetadataRecordInternal {
@@ -654,6 +797,8 @@ where
                                     &e,
                                     pos,
                                     true,
+                                    // Dynamic arrays only differ in their metadata.
+                                    false,
                                 )?;
                                 if let Some(formula_text) = formula_record
                                     .and_then(|record| record.formula_text().map(str::to_string))
@@ -668,7 +813,9 @@ where
                         }
                     }
                     if value.is_none() {
-                        value = self.array_formula_at(pos);
+                        value = self
+                            .array_formula_at(pos)
+                            .map(|array| array.formula.clone());
                     }
                     self.col_index += 1;
                     return Ok(Some(Cell::new(pos, value.unwrap_or_default())));
