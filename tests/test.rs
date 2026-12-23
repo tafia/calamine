@@ -5182,6 +5182,31 @@ fn test_xlsx_all_styles() {
 }
 
 #[test]
+fn test_xlsx_builtin_currency_formats() {
+    // Test that the built-in currency formats 5 to 8 return their format codes
+    // when the file doesn't define them, as XlsxWriter and openpyxl write them.
+    let mut xlsx: Xlsx<_> = wb("builtin_currency_formats.xlsx");
+    let styles = xlsx.worksheet_style("Sheet1").unwrap();
+
+    let expected = [
+        (0, 5, "\"$\"#,##0_);\\(\"$\"#,##0\\)"),
+        (1, 6, "\"$\"#,##0_);[Red]\\(\"$\"#,##0\\)"),
+        (2, 7, "\"$\"#,##0.00_);\\(\"$\"#,##0.00\\)"),
+        (3, 8, "\"$\"#,##0.00_);[Red]\\(\"$\"#,##0.00\\)"),
+    ];
+    for (row, id, code) in expected {
+        let format = styles
+            .get((row, 0))
+            .unwrap()
+            .number_format
+            .as_ref()
+            .unwrap();
+        assert_eq!(format.format_id, Some(id));
+        assert_eq!(format.format_code, code);
+    }
+}
+
+#[test]
 fn test_xlsx_worksheet_style_iter() {
     // Test that the style range can be iterated and the styles accessed.
     let mut xlsx: Xlsx<_> = wb("styles.xlsx");
