@@ -18,8 +18,9 @@ use crate::formats::{
 #[cfg(feature = "picture")]
 use crate::utils::read_usize;
 use crate::utils::{
-    check_token_len, push_cell_ref, push_column, quote_sheet_name, read_f64, read_i16, read_i32,
-    read_u16, read_u32, SharedFormulaIndex, TokenLenError, COL_RELATIVE, ROW_RELATIVE,
+    check_token_len, escape_formula_string, push_cell_ref, push_column, quote_sheet_name, read_f64,
+    read_i16, read_i32, read_u16, read_u32, SharedFormulaIndex, TokenLenError, COL_RELATIVE,
+    ROW_RELATIVE,
 };
 use crate::vba::VbaProject;
 use crate::{
@@ -2032,6 +2033,7 @@ fn parse_formula(
                     });
                 };
                 let cch = cch as usize;
+                let start = formula.len();
                 if is_pre_biff8 {
                     if rgce.len() < 1 + cch {
                         return Err(XlsError::Len {
@@ -2041,14 +2043,14 @@ fn parse_formula(
                         });
                     }
                     encoding.decode_to(&rgce[1..1 + cch], cch, &mut formula, None);
-                    formula.push('\"');
                     rgce = &rgce[1 + cch..];
                 } else {
                     let consumed =
                         read_unicode_string_no_cch(encoding, &rgce[1..], cch, &mut formula)?;
-                    formula.push('\"');
                     rgce = &rgce[1 + consumed..];
                 }
+                escape_formula_string(&mut formula, start);
+                formula.push('\"');
             }
             0x18 => {
                 check_token_len("PtgExtended", rgce, 5)?;
@@ -2529,6 +2531,30 @@ mod tests {
         rgce.extend_from_slice(b"SCHUCH");
         let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(f, "\"SCHUCH\"");
+    }
+
+    // Test that a double quote in a string literal is doubled in the formula
+    // text, as Excel writes it.
+    #[test]
+    fn test_xls_formula_string_with_quotes() {
+        // BIFF5 PtgStr: cch=5, then the bytes "q"q".
+        let enc = XlsEncoding::from_codepage(1252).unwrap();
+        let mut rgce = vec![7, 0, 0x17, 5];
+        rgce.extend_from_slice(b"\"q\"q\"");
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff5, (0, 0)).unwrap();
+        assert_eq!(f, r#""""q""q""""#);
+
+        // BIFF8 PtgStr, compressed: cch=3, grbit=0, then a"b.
+        let enc = XlsEncoding::from_codepage(1200).unwrap();
+        let rgce = cell_formula(&[0x17, 3, 0, b'a', b'"', b'b']);
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(f, r#""a""b""#);
+
+        // BIFF8 PtgStr, UTF-16: cch=2, grbit=1, then "ä" and a quote,
+        // concatenated with a literal that is only a quote.
+        let rgce = cell_formula(&[0x17, 2, 1, 0xE4, 0, b'"', 0, 0x17, 1, 0, b'"', 0x08]);
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(f, r#""ä"""&"""""#);
     }
 
     // A truncated literal is an error, never a panic.
