@@ -687,7 +687,7 @@ macro_rules! deserialize_int {
                         || truncated >= upper
                     {
                         return Err(DeError::Custom(format!(
-                            "Expecting {}, got '{}' which cannot be represented exactly",
+                            "Expecting {}, got '{}' which is out of range",
                             stringify!($typ),
                             v
                         )));
