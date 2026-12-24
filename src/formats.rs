@@ -24,6 +24,9 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
     let mut a_run = 0u8;
     // Chars left of a `General` token, which isn't a date.
     let mut skip = 0u8;
+    // Era tokens cannot be combined with digit placeholders, so `E`, `G` and
+    // `B` in a format with placeholders are literal text, as in `EUR #,##0`.
+    let digit_placeholder = has_digit_placeholder(format);
     for (i, s) in format.char_indices() {
         if skip > 0 {
             skip -= 1;
@@ -51,14 +54,12 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
             (']', ..) => brackets = brackets.saturating_sub(1),
             ('a' | 'A', _, _, false, 0) => ap = true,
             ('p' | 'm' | '/' | 'P' | 'M', _, _, true, 0) => return CellFormat::DateTime,
-            // `bb` and `bbbb` are the Buddhist era year.
-            (
-                'd' | 'm' | 'h' | 'y' | 's' | 'b' | 'D' | 'M' | 'H' | 'Y' | 'S' | 'B',
-                _,
-                _,
-                false,
-                0,
-            ) => return CellFormat::DateTime,
+            ('d' | 'm' | 'h' | 'y' | 's' | 'D' | 'M' | 'H' | 'Y' | 'S', _, _, false, 0) => {
+                return CellFormat::DateTime
+            }
+            // `bb` and `bbbb` are the Buddhist era year, but only without
+            // digit placeholders.
+            ('b' | 'B', _, _, false, 0) if !digit_placeholder => return CellFormat::DateTime,
             // `General` is the general number format, not the `g` era name.
             ('g' | 'G', _, _, _, 0)
                 if format
@@ -68,11 +69,14 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
                 skip = 6;
             }
             // `e` is the era year and `g` the era name, but an unescaped `E+`
-            // or `E-` is scientific notation.
-            ('e' | 'E', _, _, false, 0) if !format[i + 1..].starts_with(['+', '-']) => {
+            // or `E-` is scientific notation, and both are literal text when
+            // the format has digit placeholders.
+            ('e' | 'E', _, _, false, 0)
+                if !digit_placeholder && !format[i + 1..].starts_with(['+', '-']) =>
+            {
                 return CellFormat::DateTime
             }
-            ('g' | 'G', _, _, false, 0) => return CellFormat::DateTime,
+            ('g' | 'G', _, _, false, 0) if !digit_placeholder => return CellFormat::DateTime,
             _ => {
                 if hms && s.eq_ignore_ascii_case(&prev) {
                     // ok ...
@@ -84,6 +88,31 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
         prev = s;
     }
     CellFormat::Other
+}
+
+/// Check whether the first section of a format has an unescaped, unquoted
+/// digit placeholder (`0`, `#` or `?`).
+fn has_digit_placeholder(format: &str) -> bool {
+    let mut escaped = false;
+    let mut is_quote = false;
+    let mut brackets = 0u8;
+    for s in format.chars() {
+        match (s, escaped, is_quote, brackets) {
+            (_, true, ..) => escaped = false,
+            ('"', _, true, _) => is_quote = false,
+            (_, _, true, _) => (),
+            // `\` escapes, `_` skips width and `*` fills, so the next char is
+            // always a literal, not a format token.
+            ('_' | '\\' | '*', ..) => escaped = true,
+            ('"', ..) => is_quote = true,
+            (';', ..) => return false, // first format only
+            ('[', ..) => brackets += 1,
+            (']', ..) => brackets = brackets.saturating_sub(1),
+            ('0' | '#' | '?', false, false, 0) => return true,
+            _ => (),
+        }
+    }
+    false
 }
 
 pub fn builtin_format_by_id(id: &str) -> CellFormat {
@@ -266,6 +295,11 @@ fn test_is_date_format() {
         ("e\\+", CellFormat::DateTime),
         ("[$-404]e", CellFormat::DateTime),
         ("[$-411]ggge", CellFormat::DateTime),
+        // Digit placeholders in quotes, escapes or later sections do not
+        // stop `e` being an era token.
+        ("\"0\"e", CellFormat::DateTime),
+        ("e\\0", CellFormat::DateTime),
+        ("e;0", CellFormat::DateTime),
         //
         // TimeDelta.
         //
@@ -327,6 +361,13 @@ fn test_is_date_format() {
         ("##0.0E-0", CellFormat::Other),
         ("0.00E+00", CellFormat::Other),
         ("\"$\"General", CellFormat::Other),
+        // An unquoted currency code before a digit placeholder is literal
+        // text, not an era token. See issue #883.
+        ("EUR #,##0.00", CellFormat::Other),
+        ("GBP #,##0", CellFormat::Other),
+        ("#,##0 EUR", CellFormat::Other),
+        ("BRL 0", CellFormat::Other),
+        ("0 kg", CellFormat::Other),
     ];
 
     for (format, expected) in test_data {
