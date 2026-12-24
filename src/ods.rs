@@ -796,6 +796,14 @@ where
                         _ => (),
                     }
                 },
+                // Skip images and shapes that are anchored to the cell. Their
+                // titles, descriptions and text aren't part of its value.
+                Ok(Event::Start(e))
+                    if e.name().as_ref().starts_with("draw:")
+                        || e.name().as_ref().starts_with("dr3d:") =>
+                {
+                    reader.read_to_end_into(e.name(), &mut Vec::new())?;
+                }
                 Ok(Event::Start(e)) if e.name() == QName("text:p") => {
                     if first_paragraph {
                         first_paragraph = false;

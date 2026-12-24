@@ -3748,6 +3748,23 @@ fn test_ods_with_annotations() {
 }
 
 #[test]
+fn test_ods_with_drawings() {
+    // Test that images and shapes that are anchored to a cell in an ods file
+    // are not read as cell text.
+    let mut ods: Ods<_> = wb("ods_drawings.ods");
+    let range = ods.worksheet_range("Sheet1").unwrap();
+    range_eq!(
+        range,
+        [
+            [String("image".to_string())],
+            [String("titled image".to_string())],
+            [String("shape".to_string())],
+            [String("no drawing".to_string())],
+        ]
+    );
+}
+
+#[test]
 fn test_ods_tabs_line_breaks() {
     // Test that tabs, line breaks and repeated spaces in ods cells are read as
     // written.
