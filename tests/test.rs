@@ -5289,6 +5289,32 @@ fn test_xlsx_builtin_currency_formats() {
 }
 
 #[test]
+fn test_xlsx_currency_code_formats() {
+    // Test that numbers whose format has an unquoted currency code are read as
+    // floats, not dates. See issue #883.
+    let mut xlsx: Xlsx<_> = wb("currency_code_formats.xlsx");
+    let range = xlsx.worksheet_range("Sheet").unwrap();
+
+    let formats = [
+        "EUR #,##0.00",
+        "GBP #,##0",
+        "#,##0 EUR",
+        "BRL 0",
+        "0 kg",
+        "\"EUR\" #,##0.00",
+    ];
+    assert_eq!(range.rows().count(), formats.len());
+    for (row, format) in formats.iter().enumerate() {
+        let row = row as u32;
+        assert_eq!(
+            range.get_value((row, 0)),
+            Some(&String((*format).to_string()))
+        );
+        assert_eq!(range.get_value((row, 1)), Some(&Float(1_500_000.0)));
+    }
+}
+
+#[test]
 fn test_xlsx_worksheet_style_iter() {
     // Test that the style range can be iterated and the styles accessed.
     let mut xlsx: Xlsx<_> = wb("styles.xlsx");
