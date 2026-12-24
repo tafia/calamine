@@ -596,6 +596,11 @@ pub trait ToCellDeserializer<'a>: CellType {
     type Deserializer: for<'de> serde::Deserializer<'de, Error = DeError>;
 
     /// Construct a `CellType` deserializer at the specified position.
+    ///
+    /// A float cell deserialized into an integer type is truncated toward zero,
+    /// and the truncated value must fit the target type: a value that does not
+    /// fit, or that is NaN or infinite, is an error rather than a wrapped or
+    /// saturated integer.
     fn to_cell_deserializer(&'a self, pos: (u32, u32)) -> Self::Deserializer;
 
     /// Assess if the cell is empty.
@@ -665,15 +670,21 @@ macro_rules! deserialize_int {
                     ))
                 })?,
                 Data::Float(v) => {
-                    // The upper bound is exclusive and exact in f64 for every
-                    // integer type: 2^(n-1) for signed, 2^n for unsigned. A
-                    // value at the bound would saturate to the type's maximum.
+                    // A fractional part is truncated toward zero, and the range
+                    // is checked on the truncated value. The upper bound is
+                    // exclusive and exact in f64 for every integer type: 2^(n-1)
+                    // for signed, 2^n for unsigned. A value at the bound would
+                    // saturate to the type's maximum, and NaN or an infinity has
+                    // no integer counterpart at all.
+                    let truncated = v.trunc();
                     let upper = if <$typ>::MIN == 0 {
                         <$typ>::MAX as f64 + 1.0
                     } else {
                         -(<$typ>::MIN as f64)
                     };
-                    if !v.is_finite() || *v < <$typ>::MIN as f64 || *v >= upper || v.fract() != 0.0
+                    if !truncated.is_finite()
+                        || truncated < <$typ>::MIN as f64
+                        || truncated >= upper
                     {
                         return Err(DeError::Custom(format!(
                             "Expecting {}, got '{}' which cannot be represented exactly",
@@ -681,7 +692,7 @@ macro_rules! deserialize_int {
                             v
                         )));
                     }
-                    *v as $typ
+                    truncated as $typ
                 }
                 Data::String(s) => s.parse().map_err(|_| {
                     DeError::Custom(format!("Expecting {}, got '{}'", stringify!($typ), s))
@@ -917,9 +928,10 @@ mod tests {
     }
 
     #[test]
-    fn test_all_deserialize_int_rejects_values_it_cannot_hold() {
-        // Test that a cell whose value the target integer type cannot hold
-        // returns an error instead of wrapping, truncating or saturating.
+    fn test_all_deserialize_int_range_and_truncation() {
+        // A cell whose value the target integer type cannot hold is an error
+        // rather than a wrapped or saturated integer, and an in-range fraction
+        // is truncated toward zero rather than rejected.
         use crate::ToCellDeserializer;
         use serde::Deserialize;
 
@@ -933,9 +945,27 @@ mod tests {
         assert!(u8::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
         let cell = super::Data::Float(1e30);
         assert!(i64::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
-        // A fraction must not be dropped.
+        // An in-range fraction is truncated toward zero.
         let cell = super::Data::Float(2.9);
-        assert!(i64::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        assert_eq!(
+            i64::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            2
+        );
+        let cell = super::Data::Float(-2.9);
+        assert_eq!(
+            i64::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            -2
+        );
+        // The range is checked after truncation, so a fraction just below zero
+        // truncates to zero and fits an unsigned type.
+        let cell = super::Data::Float(-0.5);
+        assert_eq!(
+            u32::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            0
+        );
+        // A fraction whose truncated value is out of range is still rejected.
+        let cell = super::Data::Float(-1.5);
+        assert!(u32::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
         let cell = super::Data::Float(f64::NAN);
         assert!(i64::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
         // Values the type can hold are unchanged.
@@ -972,6 +1002,15 @@ mod tests {
         assert!(u64::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
         let cell = super::Data::Float(u8::MAX as f64 + 1.0);
         assert!(u8::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        // 256.0 is the exclusive upper bound itself, and is rejected; just under
+        // it truncates to the maximum.
+        let cell = super::Data::Float(256.0);
+        assert!(u8::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        let cell = super::Data::Float(255.9);
+        assert_eq!(
+            u8::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            255
+        );
         // A whole number just inside the bound still deserializes.
         let cell = super::Data::Float(256.0 - 1.0);
         assert_eq!(
