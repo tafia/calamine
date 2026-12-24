@@ -596,6 +596,11 @@ pub trait ToCellDeserializer<'a>: CellType {
     type Deserializer: for<'de> serde::Deserializer<'de, Error = DeError>;
 
     /// Construct a `CellType` deserializer at the specified position.
+    ///
+    /// A float cell deserialized into an integer type is truncated toward zero,
+    /// and the truncated value must fit the target type: a value that does not
+    /// fit, or that is NaN or infinite, is an error rather than a wrapped or
+    /// saturated integer.
     fn to_cell_deserializer(&'a self, pos: (u32, u32)) -> Self::Deserializer;
 
     /// Assess if the cell is empty.
@@ -643,6 +648,70 @@ macro_rules! deserialize_num {
                     d
                 ))),
             }
+        }
+    };
+}
+
+macro_rules! deserialize_int {
+    ($typ:ty, $method:ident, $visit:ident) => {
+        fn $method<V>(self, visitor: V) -> Result<V::Value, Self::Error>
+        where
+            V: Visitor<'de>,
+        {
+            // A number the target type cannot hold exactly is an error, not a
+            // truncated or saturated value: the cell said one thing and the
+            // caller would receive another.
+            let value: $typ = match self.data_type {
+                Data::Int(v) => <$typ>::try_from(*v).map_err(|_| {
+                    DeError::Custom(format!(
+                        "Expecting {}, got '{}' which is out of range",
+                        stringify!($typ),
+                        v
+                    ))
+                })?,
+                Data::Float(v) => {
+                    // A fractional part is truncated toward zero, and the range
+                    // is checked on the truncated value. The upper bound is
+                    // exclusive and exact in f64 for every integer type: 2^(n-1)
+                    // for signed, 2^n for unsigned. A value at the bound would
+                    // saturate to the type's maximum, and NaN or an infinity has
+                    // no integer counterpart at all.
+                    let truncated = v.trunc();
+                    let upper = if <$typ>::MIN == 0 {
+                        <$typ>::MAX as f64 + 1.0
+                    } else {
+                        -(<$typ>::MIN as f64)
+                    };
+                    if !truncated.is_finite()
+                        || truncated < <$typ>::MIN as f64
+                        || truncated >= upper
+                    {
+                        return Err(DeError::Custom(format!(
+                            "Expecting {}, got '{}' which is out of range",
+                            stringify!($typ),
+                            v
+                        )));
+                    }
+                    truncated as $typ
+                }
+                Data::String(s) => s.parse().map_err(|_| {
+                    DeError::Custom(format!("Expecting {}, got '{}'", stringify!($typ), s))
+                })?,
+                Data::Error(err) => {
+                    return Err(DeError::CellError {
+                        err: err.clone(),
+                        pos: self.pos,
+                    })
+                }
+                d => {
+                    return Err(DeError::Custom(format!(
+                        "Expecting {}, got {:?}",
+                        stringify!($typ),
+                        d
+                    )))
+                }
+            };
+            visitor.$visit(value)
         }
     };
 }
@@ -821,14 +890,14 @@ impl<'de> serde::Deserializer<'de> for DataDeserializer<'_> {
         }
     }
 
-    deserialize_num!(i64, deserialize_i64, visit_i64);
-    deserialize_num!(i32, deserialize_i32, visit_i32);
-    deserialize_num!(i16, deserialize_i16, visit_i16);
-    deserialize_num!(i8, deserialize_i8, visit_i8);
-    deserialize_num!(u64, deserialize_u64, visit_u64);
-    deserialize_num!(u32, deserialize_u32, visit_u32);
-    deserialize_num!(u16, deserialize_u16, visit_u16);
-    deserialize_num!(u8, deserialize_u8, visit_u8);
+    deserialize_int!(i64, deserialize_i64, visit_i64);
+    deserialize_int!(i32, deserialize_i32, visit_i32);
+    deserialize_int!(i16, deserialize_i16, visit_i16);
+    deserialize_int!(i8, deserialize_i8, visit_i8);
+    deserialize_int!(u64, deserialize_u64, visit_u64);
+    deserialize_int!(u32, deserialize_u32, visit_u32);
+    deserialize_int!(u16, deserialize_u16, visit_u16);
+    deserialize_int!(u8, deserialize_u8, visit_u8);
     deserialize_num!(f64, deserialize_f64, visit_f64);
     deserialize_num!(f32, deserialize_f32, visit_f32);
 
@@ -855,6 +924,98 @@ mod tests {
             )
             .unwrap(),
             Content::Foo
+        );
+    }
+
+    #[test]
+    fn test_all_deserialize_int_range_and_truncation() {
+        // A cell whose value the target integer type cannot hold is an error
+        // rather than a wrapped or saturated integer, and an in-range fraction
+        // is truncated toward zero rather than rejected.
+        use crate::ToCellDeserializer;
+        use serde::Deserialize;
+
+        // A negative cell must not become zero in an unsigned field.
+        let cell = super::Data::Int(-5);
+        assert!(u32::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        let cell = super::Data::Float(-5.0);
+        assert!(u32::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        // A value past the top of the type must not saturate to its maximum.
+        let cell = super::Data::Int(300);
+        assert!(u8::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        let cell = super::Data::Float(1e30);
+        assert!(i64::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        // An in-range fraction is truncated toward zero.
+        let cell = super::Data::Float(2.9);
+        assert_eq!(
+            i64::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            2
+        );
+        let cell = super::Data::Float(-2.9);
+        assert_eq!(
+            i64::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            -2
+        );
+        // The range is checked after truncation, so a fraction just below zero
+        // truncates to zero and fits an unsigned type.
+        let cell = super::Data::Float(-0.5);
+        assert_eq!(
+            u32::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            0
+        );
+        // A fraction whose truncated value is out of range is still rejected.
+        let cell = super::Data::Float(-1.5);
+        assert!(u32::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        let cell = super::Data::Float(f64::NAN);
+        assert!(i64::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        // Values the type can hold are unchanged.
+        let cell = super::Data::Float(7.0);
+        assert_eq!(
+            u32::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            7
+        );
+        let cell = super::Data::Int(-5);
+        assert_eq!(
+            i64::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            -5
+        );
+        let cell = super::Data::String("12".to_string());
+        assert_eq!(
+            i64::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            12
+        );
+        // Negative zero is a whole number and deserializes as zero.
+        let cell = super::Data::Float(-0.0);
+        assert_eq!(
+            i64::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            0
+        );
+        // Infinities cannot be represented by any integer type.
+        let cell = super::Data::Float(f64::INFINITY);
+        assert!(i64::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        let cell = super::Data::Float(f64::NEG_INFINITY);
+        assert!(i64::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        // The first float at or past each type's maximum would saturate.
+        let cell = super::Data::Float(i64::MAX as f64);
+        assert!(i64::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        let cell = super::Data::Float(u64::MAX as f64);
+        assert!(u64::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        let cell = super::Data::Float(u8::MAX as f64 + 1.0);
+        assert!(u8::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        // 256.0 is the exclusive upper bound itself, and is rejected; just under
+        // it truncates to the maximum.
+        let cell = super::Data::Float(256.0);
+        assert!(u8::deserialize(cell.to_cell_deserializer((0, 0))).is_err());
+        let cell = super::Data::Float(255.9);
+        assert_eq!(
+            u8::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            255
+        );
+        // A whole number just inside the bound still deserializes.
+        let cell = super::Data::Float(256.0 - 1.0);
+        assert_eq!(
+            u8::deserialize(cell.to_cell_deserializer((0, 0))).unwrap(),
+            255
         );
     }
 }
