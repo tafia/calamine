@@ -3304,8 +3304,9 @@ fn expand_shared_formula_with_offset(
 }
 
 // Apply a row/column offset to each valid cell or range reference in a formula.
-// Function-like tokens (immediately followed by `(`), quoted strings, structured
-// references, and references that would move out of XLSX bounds are preserved.
+// Function-like tokens (immediately followed by `(`), sheet names (quoted or
+// immediately followed by `!`), quoted strings, text in brackets, and references that
+// would move out of XLSX bounds are preserved.
 fn expand_shared_formula_with_offset_into(
     formula: &str,
     offset: (i64, i64),
@@ -3315,13 +3316,19 @@ fn expand_shared_formula_with_offset_into(
     let mut res = std::mem::take(out).into_bytes();
     res.clear();
     let mut token_buf = Vec::with_capacity(32);
-    let mut in_quote = false;
+    // The open quote, `"` for a string or `'` for a sheet name. A doubled quote closes
+    // and reopens it.
+    let mut quote = None;
+    // Brackets can be nested, such as `Table1[[#This Row],[Q1]]`.
+    let mut brackets = 0u32;
+    let mut escaped = false;
 
     let mut token_start = 0;
     let mut token_end = 0;
 
     for (i, &c) in bytes.iter().enumerate() {
-        if !in_quote
+        if quote.is_none()
+            && brackets == 0
             && (c.is_ascii_alphanumeric()
                 || c == b'\\'
                 || c == b'.'
@@ -3332,9 +3339,9 @@ fn expand_shared_formula_with_offset_into(
             token_end = i + 1;
         } else {
             if token_start < token_end {
-                let next_is_paren = c == b'(';
+                let is_name = matches!(c, b'(' | b'!');
                 token_buf.clear();
-                if !next_is_paren
+                if !is_name
                     && offset_range(&bytes[token_start..token_end], offset, &mut token_buf).is_ok()
                 {
                     res.extend(&token_buf);
@@ -3346,8 +3353,15 @@ fn expand_shared_formula_with_offset_into(
             token_start = i + 1;
             token_end = i + 1;
 
-            if c == b'"' {
-                in_quote = !in_quote;
+            match c {
+                _ if escaped => escaped = false,
+                _ if quote.is_some() => quote = quote.filter(|&q| q != c),
+                // In brackets `'` escapes the next character.
+                b'\'' if brackets > 0 => escaped = true,
+                b'"' | b'\'' if brackets == 0 => quote = Some(c),
+                b'[' => brackets += 1,
+                b']' => brackets = brackets.saturating_sub(1),
+                _ => (),
             }
         }
     }
@@ -4685,6 +4699,26 @@ mod tests {
             expand_shared_formula("SUM(A1:XFE1)", (0, 0), (1, 1)).unwrap(),
             "SUM(A1:XFE1)"
         );
+
+        // Sheet names and text in brackets are kept, and the references after them
+        // are still shifted.
+        for (formula, expected) in [
+            ("'Q1'!A1", "'Q1'!B2"),
+            ("'It''s Q1'!A1&\"'\"&A1", "'It''s Q1'!B2&\"'\"&B2"),
+            ("'[Q1.xlsx]FY24'!A1", "'[Q1.xlsx]FY24'!B2"),
+            ("SUM(Jan:Mar!A1)", "SUM(Jan:Mar!B2)"),
+            ("Table1[Q1]+A1", "Table1[Q1]+B2"),
+            ("Table1[[#This Row],[Q1]]+A1", "Table1[[#This Row],[Q1]]+B2"),
+            // Quotes in a column name are text and `'` escapes the next character.
+            ("Table1[Q1\"]+A1", "Table1[Q1\"]+B2"),
+            ("Table1[a''Q1]+A1", "Table1[a''Q1]+B2"),
+            ("Table1['[Q1']Q1]+A1", "Table1['[Q1']Q1]+B2"),
+        ] {
+            assert_eq!(
+                expand_shared_formula(formula, (0, 0), (1, 1)).unwrap(),
+                expected
+            );
+        }
 
         let mut out = String::with_capacity(128);
         expand_shared_formula_into("A1", (0, 0), (4, 4), &mut out).unwrap();

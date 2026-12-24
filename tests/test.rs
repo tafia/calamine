@@ -3129,6 +3129,24 @@ fn test_xlsx_shared_formula_function_names() {
 }
 
 #[test]
+fn test_xlsx_shared_formula_quoted_names() {
+    // Test that shared formula expansion leaves sheet names and table columns
+    // that contain a cell reference, like Q1, unchanged. See issue #884.
+    let mut excel: Xlsx<_> = wb("shared_formula_quoted_names.xlsx");
+    let formula = excel.worksheet_formula("Sheet1").unwrap();
+    for row in 1..=3 {
+        let expected = [
+            format!("'Q1'!B{row}+1"),
+            format!("'Sales FY24'!B{row}+1"),
+            format!("SUM(Table1[Q1])+B{row}"),
+        ];
+        for (col, expected) in (3..).zip(&expected) {
+            assert_eq!(formula.get_value((row - 1, col)), Some(expected));
+        }
+    }
+}
+
+#[test]
 fn test_xlsx_non_monotonic_si_shared_formula() {
     // Test that shared formulas are expanded when the si numbers do not
     // increase monotonically. The file was edited by hand so that si 0 and si 1
