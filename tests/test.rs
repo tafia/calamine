@@ -4958,8 +4958,7 @@ fn test_ods_workbook_properties() {
 
 #[test]
 fn test_ods_workbook_properties_auto() {
-    let mut excel =
-        open_workbook_auto(format!("{}/tests/issues.ods", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut excel = open_workbook_auto(test_path("issues.ods")).unwrap();
     let props = excel.workbook_properties().expect("workbook properties");
 
     assert_eq!(
@@ -5019,11 +5018,7 @@ fn test_xls_custom_properties() {
 
 #[test]
 fn test_xls_workbook_properties_auto() {
-    let mut excel = open_workbook_auto(format!(
-        "{}/tests/repeated_reads_are_consistent.xls",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap();
+    let mut excel = open_workbook_auto(test_path("repeated_reads_are_consistent.xls")).unwrap();
     let props = excel.workbook_properties().expect("workbook properties");
 
     assert_eq!(props.creator.as_deref(), Some("微软用户"));

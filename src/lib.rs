@@ -17,7 +17,7 @@
 //! use calamine::{Reader, open_workbook, Xlsx, Data};
 //!
 //! // opens a new workbook
-//! # let path = format!("{}/tests/single_row_sheet.xlsm", env!("CARGO_MANIFEST_DIR"));
+//! # let path = "tests/single_row_sheet.xlsm";
 //! let mut workbook: Xlsx<_> = open_workbook(path).expect("Cannot open file");
 //!
 //! // Read whole worksheet data and provide some statistics
@@ -600,7 +600,7 @@ where
     /// ```
     /// use calamine::{Xlsx, open_workbook, Reader};
     ///
-    /// # let path = format!("{}/tests/single_row_sheet.xlsm", env!("CARGO_MANIFEST_DIR"));
+    /// # let path = "tests/single_row_sheet.xlsm";
     /// let mut workbook: Xlsx<_> = open_workbook(path).unwrap();
     /// println!("Sheets: {:#?}", workbook.sheet_names());
     /// ```
@@ -2324,7 +2324,7 @@ impl<T: CellType> ExactSizeIterator for IntoRows<T> {}
 /// use calamine::{open_workbook, Error, Xlsx};
 ///
 /// fn main() -> Result<(), Error> {
-///     let path = format!("{}/tests/inventory-table.xlsx", env!("CARGO_MANIFEST_DIR"));
+///     let path = "tests/inventory-table.xlsx";
 ///
 ///     // Open the workbook.
 ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
@@ -2404,7 +2404,7 @@ impl<T> Table<T> {
     /// use calamine::{open_workbook, Error, Xlsx};
     ///
     /// fn main() -> Result<(), Error> {
-    ///     let path = format!("{}/tests/inventory-table.xlsx", env!("CARGO_MANIFEST_DIR"));
+    ///     let path = "tests/inventory-table.xlsx";
     ///
     ///     // Open the workbook.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
@@ -2440,7 +2440,7 @@ impl<T> Table<T> {
     /// use calamine::{open_workbook, Error, Xlsx};
     ///
     /// fn main() -> Result<(), Error> {
-    ///     let path = format!("{}/tests/inventory-table.xlsx", env!("CARGO_MANIFEST_DIR"));
+    ///     let path = "tests/inventory-table.xlsx";
     ///
     ///     // Open the workbook.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
@@ -2479,7 +2479,7 @@ impl<T> Table<T> {
     /// use calamine::{open_workbook, Error, Xlsx};
     ///
     /// fn main() -> Result<(), Error> {
-    ///     let path = format!("{}/tests/inventory-table.xlsx", env!("CARGO_MANIFEST_DIR"));
+    ///     let path = "tests/inventory-table.xlsx";
     ///
     ///     // Open the workbook.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
@@ -2516,7 +2516,7 @@ impl<T> Table<T> {
     /// use calamine::{open_workbook, Data, Error, Xlsx};
     ///
     /// fn main() -> Result<(), Error> {
-    ///     let path = format!("{}/tests/inventory-table.xlsx", env!("CARGO_MANIFEST_DIR"));
+    ///     let path = "tests/inventory-table.xlsx";
     ///
     ///     // Open the workbook.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
@@ -2557,7 +2557,7 @@ impl<T> Table<T> {
 /// use calamine::{open_workbook, Data, Error, Range, Xlsx};
 ///
 /// fn main() -> Result<(), Error> {
-///     let path = format!("{}/tests/inventory-table.xlsx", env!("CARGO_MANIFEST_DIR"));
+///     let path = "tests/inventory-table.xlsx";
 ///
 ///     // Open the workbook.
 ///     let mut workbook: Xlsx<_> = open_workbook(path)?;

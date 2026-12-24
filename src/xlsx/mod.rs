@@ -2515,7 +2515,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     /// use calamine::{open_workbook, Reader, Xlsx};
     ///
-    /// # let path = format!("{}/tests/styles.xlsx", env!("CARGO_MANIFEST_DIR"));
+    /// # let path = "tests/styles.xlsx";
     /// let mut workbook: Xlsx<_> = open_workbook(path).unwrap();
     /// let styles = workbook.worksheet_style("Sheet 1").unwrap();
     ///

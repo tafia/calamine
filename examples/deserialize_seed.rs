@@ -115,7 +115,7 @@ impl<'de> Visitor<'de> for RowVisitor {
 // ---------------------------------------------------------------------------
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = format!("{}/tests/temperature.xlsx", env!("CARGO_MANIFEST_DIR"));
+    let path = "tests/temperature.xlsx";
     let mut workbook: Xlsx<_> = open_workbook(path)?;
     let range = workbook.worksheet_range("Sheet1")?;
     let mut rows = range.rows();

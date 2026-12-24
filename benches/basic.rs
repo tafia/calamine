@@ -14,8 +14,7 @@ use std::hint::black_box;
 use std::io::{BufReader, Cursor};
 
 fn count<R: Reader<BufReader<File>>>(path: &str) -> usize {
-    let path = format!("{}/{}", env!("CARGO_MANIFEST_DIR"), path);
-    let mut excel: R = open_workbook(&path).expect("cannot open excel file");
+    let mut excel: R = open_workbook(path).expect("cannot open excel file");
 
     let sheets = excel.sheet_names();
     let mut count = 0;
@@ -31,8 +30,7 @@ fn count<R: Reader<BufReader<File>>>(path: &str) -> usize {
 }
 
 fn count_cells_reader_xlsx(path: &str) -> usize {
-    let path = format!("{}/{}", env!("CARGO_MANIFEST_DIR"), path);
-    let mut excel: Xlsx<_> = open_workbook(&path).expect("cannot open excel file");
+    let mut excel: Xlsx<_> = open_workbook(path).expect("cannot open excel file");
 
     let sheets = excel.sheet_names();
     let mut count = 0;
@@ -46,8 +44,7 @@ fn count_cells_reader_xlsx(path: &str) -> usize {
 }
 
 fn count_cells_reader_xlsb(path: &str) -> usize {
-    let path = format!("{}/{}", env!("CARGO_MANIFEST_DIR"), path);
-    let mut excel: Xlsb<_> = open_workbook(&path).expect("cannot open excel file");
+    let mut excel: Xlsb<_> = open_workbook(path).expect("cannot open excel file");
 
     let sheets = excel.sheet_names();
     let mut count = 0;
@@ -121,10 +118,7 @@ fn count_shared_formula_metadata(bytes: &[u8]) -> usize {
 }
 
 fn bench_xlsx_shared_formula_cells_reader(c: &mut Criterion) {
-    let path = format!(
-        "{}/tests/shared_formula_bench.xlsx",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let path = "tests/shared_formula_bench.xlsx";
     let bytes = read(path).expect("cannot read shared formula benchmark fixture");
 
     let mut group = c.benchmark_group("xlsx_shared_formula_cells_reader");
