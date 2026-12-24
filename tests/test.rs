@@ -1795,6 +1795,25 @@ fn test_xlsb_date_rk_int() {
 }
 
 #[test]
+fn test_xlsb_font_name_like_record_type() {
+    // Test that the body of an unmatched styles record isn't read as records.
+    // The fixture is date.xlsb with the font renamed to "Ari\u{4E9}l", as the
+    // UTF-16 bytes of U+04E9 are the same as a BrtBeginCellXFs record type.
+    // See issue #885.
+    let mut xls: Xlsb<_> = wb("font_name_like_record_type.xlsb");
+    let range = xls.worksheet_range_at(0).unwrap().unwrap();
+
+    assert_eq!(
+        range.get_value((0, 0)),
+        Some(&DateTime(ExcelDateTime::new(
+            44197.0,
+            ExcelDateTimeType::DateTime,
+            false
+        )))
+    );
+}
+
+#[test]
 fn test_xlsb_date_1904() {
     // Test that dates and durations are read from an xlsb file with the 1904
     // epoch.
