@@ -353,7 +353,11 @@ impl<RS: Read + Seek> Xlsb<RS> {
                     // BrtBeginCellXFs is always present and always after BrtBeginFmts
                     break;
                 }
-                _ => (),
+                _ => {
+                    // Consume the body of any unmatched record so that its
+                    // bytes aren't read as the next record.
+                    let _ = iter.fill_buffer(&mut buf)?;
+                }
             }
             buf.clear();
         }
