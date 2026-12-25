@@ -18,8 +18,9 @@ use crate::formats::{
 #[cfg(feature = "picture")]
 use crate::utils::read_usize;
 use crate::utils::{
-    check_token_len, push_cell_ref, push_column, quote_sheet_name, read_f64, read_i16, read_i32,
-    read_u16, read_u32, SharedFormulaIndex, TokenLenError, COL_RELATIVE, ROW_RELATIVE,
+    check_token_len, escape_formula_string, push_cell_ref, push_column, quote_sheet_name, read_f64,
+    read_i16, read_i32, read_u16, read_u32, SharedFormulaIndex, TokenLenError, COL_RELATIVE,
+    ROW_RELATIVE,
 };
 use crate::vba::VbaProject;
 use crate::{
@@ -319,30 +320,6 @@ impl<RS: Read + Seek> Xls<RS> {
         debug!("xls parsed");
 
         Ok(xls)
-    }
-
-    /// Gets the worksheet merge cell dimensions
-    #[doc(hidden)]
-    #[deprecated(
-        since = "0.36.0",
-        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
-    )]
-    pub fn worksheet_merge_cells(&self, name: &str) -> Option<Vec<Dimensions>> {
-        self.sheets.get(name).map(|r| r.merge_cells.clone())
-    }
-
-    /// Get the nth worksheet. Shortcut for getting the nth
-    /// sheet name, then the corresponding worksheet.
-    #[doc(hidden)]
-    #[deprecated(
-        since = "0.36.0",
-        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
-    )]
-    pub fn worksheet_merge_cells_at(&self, n: usize) -> Option<Vec<Dimensions>> {
-        let sheet = self.metadata().sheets.get(n)?;
-
-        #[allow(deprecated)]
-        self.worksheet_merge_cells(&sheet.name)
     }
 
     /// Get the workbook document properties.
@@ -1177,10 +1154,24 @@ fn parse_mul_rk(
     let col_first = read_u16(&r[2..]);
     let col_last = read_u16(&r[r.len() - 2..]);
 
-    if r.len() != 6 + 6 * (col_last - col_first + 1) as usize {
+    // Widen the column difference before addition so a full u16 range does
+    // not overflow.
+    let Some(col_count) = col_last
+        .checked_sub(col_first)
+        .map(|diff| usize::from(diff) + 1)
+    else {
+        return Err(XlsError::Len {
+            typ: "MulRk column",
+            expected: usize::from(col_first),
+            found: usize::from(col_last),
+        });
+    };
+
+    let expected = 6 + 6 * col_count;
+    if r.len() != expected {
         return Err(XlsError::Len {
             typ: "rk",
-            expected: 6 + 6 * (col_last - col_first + 1) as usize,
+            expected,
             found: r.len(),
         });
     }
@@ -1400,7 +1391,15 @@ fn parse_format(
     // precedence over the built-in format with the same id.
     let ifmt = read_u16(r.data);
 
-    let s = parse_string(&r.data[2..], encoding, biff)?;
+    // BIFF8 stores the format string as an `XLUnicodeString` with a 16-bit
+    // length. Earlier versions store a byte string with an 8-bit length.
+    let s = match biff {
+        Biff::Biff8 => parse_string(&r.data[2..], encoding, biff)?,
+        Biff::Biff2 | Biff::Biff3 | Biff::Biff4 | Biff::Biff5 => {
+            r.data = &r.data[2..];
+            parse_short_string(r, encoding, biff)?
+        }
+    };
     Ok((ifmt, detect_custom_number_format(&s)))
 }
 
@@ -1436,15 +1435,21 @@ fn read_rich_extended_string(
     // how many bytes in ExtRst data block
     let mut cb_ext_rst = 0;
 
-    // if flag fRichSt exists, read cRun and forward.
+    // If flag fRichSt is set, read cRun and advance.
     if flags & 0x8 != 0 {
+        r.need_len(2, "rich extended string")?;
         c_run = read_u16(r.data) as usize;
         r.data = &r.data[2..];
     }
 
-    // if flag fExtSt exists, read cbExtRst and forward.
+    // If flag fExtSt is set, read cbExtRst and advance.
     if flags & 0x4 != 0 {
-        cb_ext_rst = read_i32(r.data) as usize;
+        r.need_len(4, "rich extended string")?;
+        // Per MS-XLS 2.5.293, cbExtRst is a signed 32-bit integer that must be
+        // non-negative. Reject negative values immediately without sign-extending
+        // i32 to usize.
+        cb_ext_rst =
+            usize::try_from(read_i32(r.data)).map_err(|_| XlsError::ContinueRecordTooShort)?;
         r.data = &r.data[4..];
     }
 
@@ -1473,8 +1478,13 @@ fn read_dbcs(
         len -= l;
         if len > 0 {
             if r.continue_record() {
-                high_byte = r.data[0] & 0x1 != 0;
-                r.data = &r.data[1..];
+                // Every CONTINUE record that resumes string data starts with a
+                // one-byte option flags field.
+                let Some((&flags, rest)) = r.data.split_first() else {
+                    return Err(XlsError::ContinueRecordTooShort);
+                };
+                high_byte = flags & 0x1 != 0;
+                r.data = rest;
             } else {
                 return Err(XlsError::EoStream("dbcs"));
             }
@@ -2048,6 +2058,7 @@ fn parse_formula(
                     });
                 };
                 let cch = cch as usize;
+                let start = formula.len();
                 if is_pre_biff8 {
                     if rgce.len() < 1 + cch {
                         return Err(XlsError::Len {
@@ -2057,14 +2068,14 @@ fn parse_formula(
                         });
                     }
                     encoding.decode_to(&rgce[1..1 + cch], cch, &mut formula, None);
-                    formula.push('\"');
                     rgce = &rgce[1 + cch..];
                 } else {
                     let consumed =
                         read_unicode_string_no_cch(encoding, &rgce[1..], cch, &mut formula)?;
-                    formula.push('\"');
                     rgce = &rgce[1 + consumed..];
                 }
+                escape_formula_string(&mut formula, start);
+                formula.push('\"');
             }
             0x18 => {
                 check_token_len("PtgExtended", rgce, 5)?;
@@ -2312,6 +2323,22 @@ fn parse_formula(
                 formula.push_str("#REF!");
                 rgce = &rgce[if is_pre_biff8 { 6 } else { 8 }..];
             }
+            0x26..=0x29 | 0x46..=0x49 | 0x66..=0x69 => {
+                // PtgMemArea, PtgMemErr, PtgMemNoMem or PtgMemFunc. These mark
+                // a reference subexpression of cce bytes that follows in the
+                // token stream and leaves its own operand on the stack, so
+                // only the token is skipped. All but PtgMemFunc have 4 unused
+                // bytes before cce.
+                let len = if matches!(ptg, 0x29 | 0x49 | 0x69) {
+                    2
+                } else {
+                    6
+                };
+                check_token_len("PtgMem", rgce, len)?;
+                let cce = read_u16(&rgce[len - 2..len]) as usize;
+                rgce = &rgce[len..];
+                check_token_len("PtgMem subexpression", rgce, cce)?;
+            }
             0x39 | 0x59 => {
                 // PtgNameX
                 check_token_len("PtgNameX", rgce, 6)?;
@@ -2531,6 +2558,30 @@ mod tests {
         assert_eq!(f, "\"SCHUCH\"");
     }
 
+    // Test that a double quote in a string literal is doubled in the formula
+    // text, as Excel writes it.
+    #[test]
+    fn test_xls_formula_string_with_quotes() {
+        // BIFF5 PtgStr: cch=5, then the bytes "q"q".
+        let enc = XlsEncoding::from_codepage(1252).unwrap();
+        let mut rgce = vec![7, 0, 0x17, 5];
+        rgce.extend_from_slice(b"\"q\"q\"");
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff5, (0, 0)).unwrap();
+        assert_eq!(f, r#""""q""q""""#);
+
+        // BIFF8 PtgStr, compressed: cch=3, grbit=0, then a"b.
+        let enc = XlsEncoding::from_codepage(1200).unwrap();
+        let rgce = cell_formula(&[0x17, 3, 0, b'a', b'"', b'b']);
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(f, r#""a""b""#);
+
+        // BIFF8 PtgStr, UTF-16: cch=2, grbit=1, then "ä" and a quote,
+        // concatenated with a literal that is only a quote.
+        let rgce = cell_formula(&[0x17, 2, 1, 0xE4, 0, b'"', 0, 0x17, 1, 0, b'"', 0x08]);
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(f, r#""ä"""&"""""#);
+    }
+
     // A truncated literal is an error, never a panic.
     #[test]
     fn test_parse_formula_ptgstr_truncated() {
@@ -2575,6 +2626,52 @@ mod tests {
         let rgce = cell_formula(&[0x25, 0, 0, 1, 0, 0, 0, 1, 0, 0x22, 1, 4, 0]);
         let formula = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(formula, "SUM($A$1:$B$2)");
+    }
+
+    // Test that the PtgMem tokens before a reference subexpression are
+    // skipped and the subexpression is read as the operand.
+    #[test]
+    fn test_xls_formula_ptg_mem_tokens() {
+        let enc = XlsEncoding::from_codepage(1200).unwrap();
+        // A1 B2:C3, an intersection of a reference and an area in a
+        // PtgMemFunc subexpression, as Excel and LibreOffice write it.
+        let rgce = cell_formula(&[
+            0x29, 15, 0, // PtgMemFunc, cce = 15.
+            0x44, 0, 0, 0, 0, // PtgRef $A$1.
+            0x25, 1, 0, 2, 0, 1, 0, 2, 0,    // PtgArea $B$2:$C$3.
+            0x0F, // PtgIsect.
+        ]);
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(f, "$A$1 $B$2:$C$3");
+
+        // SUM((A1,B2)), a union in a PtgMemArea subexpression.
+        let rgce = cell_formula(&[
+            0x26, 0, 0, 0, 0, 11, 0, // PtgMemArea, cce = 11.
+            0x44, 0, 0, 0, 0, // PtgRef $A$1.
+            0x44, 1, 0, 1, 0,    // PtgRef $B$2.
+            0x10, // PtgUnion.
+            0x15, // PtgParen.
+            0x22, 1, 4, 0, // PtgFuncVar SUM with 1 argument.
+        ]);
+        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        assert_eq!(f, "SUM(($A$1,$B$2))");
+
+        // PtgMemErr and PtgMemNoMem have the same layout as PtgMemArea.
+        for ptg in [0x47, 0x68] {
+            let rgce = cell_formula(&[ptg, 0, 0, 0, 0, 5, 0, 0x44, 0, 0, 0, 0]);
+            let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+            assert_eq!(f, "$A$1");
+        }
+
+        // A token or subexpression cut short is an error.
+        for tokens in [
+            &[0x29, 15][..],
+            &[0x26, 0, 0, 0, 0, 11][..],
+            &[0x29, 6, 0, 0x44, 0, 0, 0, 0][..],
+        ] {
+            let rgce = cell_formula(tokens);
+            parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap_err();
+        }
     }
 
     // Test that a token whose operand is cut short by the end of the token
@@ -2856,5 +2953,219 @@ mod tests {
         // An empty formula, and an empty token stream.
         assert!(!is_shared_formula_cell(&[]));
         assert!(!is_shared_formula_cell(&[0x00, 0x00]));
+    }
+
+    #[test]
+    fn test_xls_rich_extended_string_truncated_header() {
+        // Test that a rich or extended SST string with truncated optional
+        // header fields or a negative cbExtRst returns an error instead of
+        // panicking. See issue #847.
+        let encoding = XlsEncoding::from_codepage(1200).unwrap();
+
+        // Truncated cRun field (fRichSt = 0x08).
+        for (bytes, found) in [(&[1u8, 0, 0x08][..], 0), (&[1u8, 0, 0x08, 0][..], 1)] {
+            let mut record = Record {
+                typ: 0x00FC,
+                data: bytes,
+                cont: Vec::new(),
+            };
+            assert!(matches!(
+                read_rich_extended_string(&mut record, &encoding),
+                Err(XlsError::Len {
+                    typ: "rich extended string",
+                    expected: 2,
+                    found: actual,
+                }) if actual == found
+            ));
+        }
+
+        // Truncated cbExtRst field (fExtSt = 0x04), both alone and after cRun.
+        let truncated_ext: &[(&[u8], usize)] = &[
+            (&[1, 0, 0x04], 0),
+            (&[1, 0, 0x04, 0, 0, 0], 3),
+            (&[1, 0, 0x0C, 0, 0], 0),
+            (&[1, 0, 0x0C, 0, 0, 1, 2], 2),
+        ];
+        for &(bytes, found) in truncated_ext {
+            let mut record = Record {
+                typ: 0x00FC,
+                data: bytes,
+                cont: Vec::new(),
+            };
+            assert!(matches!(
+                read_rich_extended_string(&mut record, &encoding),
+                Err(XlsError::Len {
+                    typ: "rich extended string",
+                    expected: 4,
+                    found: actual,
+                }) if actual == found
+            ));
+        }
+
+        // Negative cbExtRst values are rejected without sign-extension.
+        for neg in [-1i32, i32::MIN] {
+            let mut bytes = vec![1, 0, 0x04];
+            bytes.extend_from_slice(&neg.to_le_bytes());
+            bytes.push(b'A');
+            let mut record = Record {
+                typ: 0x00FC,
+                data: &bytes,
+                cont: Vec::new(),
+            };
+            assert!(matches!(
+                read_rich_extended_string(&mut record, &encoding),
+                Err(XlsError::ContinueRecordTooShort)
+            ));
+        }
+
+        // A well-formed rich extended string still decodes and skips trailing data.
+        let valid = [
+            2, 0, 0x0C, // cch = 2, fRichSt | fExtSt.
+            1, 0, // cRun = 1 (4 bytes).
+            2, 0, 0, 0, // cbExtRst = 2 (2 bytes).
+            b'o', b'k', // rgb ("ok").
+            0, 0, 0, 0, // rgRun (4 bytes).
+            0, 0, // ExtRst (2 bytes).
+        ];
+        let mut record = Record {
+            typ: 0x00FC,
+            data: &valid,
+            cont: Vec::new(),
+        };
+        assert_eq!(
+            read_rich_extended_string(&mut record, &encoding).unwrap(),
+            "ok"
+        );
+        assert!(record.data.is_empty());
+    }
+
+    #[test]
+    fn test_xls_dbcs_continue_edge_cases() {
+        // Test that an empty CONTINUE record, a flag-only CONTINUE record, and
+        // an odd trailing byte in UTF-16LE string data return an error or
+        // finish cleanly without panicking or looping. See issue #847.
+        let encoding = XlsEncoding::from_codepage(1200).unwrap();
+
+        // Zero-byte CONTINUE record while characters remain.
+        let mut record = Record {
+            typ: 0x00FC,
+            data: b"ab",
+            cont: vec![&[]],
+        };
+        assert!(matches!(
+            read_dbcs(&encoding, 4, &mut record, false),
+            Err(XlsError::ContinueRecordTooShort)
+        ));
+
+        // One-byte flag-only CONTINUE record with no following data.
+        let mut record = Record {
+            typ: 0x00FC,
+            data: b"ab",
+            cont: vec![&[0x00]],
+        };
+        assert!(matches!(
+            read_dbcs(&encoding, 4, &mut record, false),
+            Err(XlsError::EoStream("dbcs"))
+        ));
+
+        // One-byte flag-only CONTINUE record followed by a valid CONTINUE record.
+        let mut record = Record {
+            typ: 0x00FC,
+            data: b"ab",
+            cont: vec![&[0x00], &[0x00, b'c', b'd']],
+        };
+        assert_eq!(read_dbcs(&encoding, 4, &mut record, false).unwrap(), "abcd");
+
+        // Odd trailing byte in UTF-16LE data with no CONTINUE record.
+        let mut record = Record {
+            typ: 0x00FC,
+            data: &[b'A', 0x00, b'B'],
+            cont: Vec::new(),
+        };
+        assert!(matches!(
+            read_dbcs(&encoding, 2, &mut record, true),
+            Err(XlsError::EoStream("dbcs"))
+        ));
+
+        // Odd trailing byte in a UTF-16LE CONTINUE record (flag byte + 1 byte).
+        let mut record = Record {
+            typ: 0x00FC,
+            data: &[b'A', 0x00],
+            cont: vec![&[0x01, b'B']],
+        };
+        assert!(matches!(
+            read_dbcs(&encoding, 2, &mut record, true),
+            Err(XlsError::EoStream("dbcs"))
+        ));
+    }
+
+    #[test]
+    fn test_xls_mul_rk_bounds() {
+        // Test that MulRk records with inverted column bounds or a full u16
+        // column range return a length error instead of overflowing, while
+        // valid records still parse. See issue #847.
+        let mut cells = Vec::new();
+
+        // Inverted column bounds: col_first = 5, col_last = 2 (12-byte record).
+        let inverted = [0, 0, 5, 0, 0, 0, 0x06, 0, 0, 0, 2, 0];
+        assert!(matches!(
+            parse_mul_rk(&inverted, &mut cells, &[], false),
+            Err(XlsError::Len {
+                typ: "MulRk column",
+                expected: 5,
+                found: 2,
+            })
+        ));
+        assert!(cells.is_empty());
+
+        // Adjacent inverted bounds: col_first = 1, col_last = 0 (6-byte record).
+        let adjacent_inverted = [0, 0, 1, 0, 0, 0];
+        assert!(matches!(
+            parse_mul_rk(&adjacent_inverted, &mut cells, &[], false),
+            Err(XlsError::Len {
+                typ: "MulRk column",
+                expected: 1,
+                found: 0,
+            })
+        ));
+        assert!(cells.is_empty());
+
+        // Full u16 column range: col_first = 0, col_last = u16::MAX (6-byte record).
+        let full_range = [0, 0, 0, 0, 0xFF, 0xFF];
+        assert!(matches!(
+            parse_mul_rk(&full_range, &mut cells, &[], false),
+            Err(XlsError::Len {
+                typ: "rk",
+                expected: 393_222,
+                found: 6,
+            })
+        ));
+        assert!(cells.is_empty());
+
+        // Record shorter than the fixed 6-byte header.
+        assert!(matches!(
+            parse_mul_rk(&[0, 0, 0, 0], &mut cells, &[], false),
+            Err(XlsError::Len {
+                typ: "rk",
+                expected: 6,
+                found: 4,
+            })
+        ));
+
+        // Valid two-cell MulRk record: row 0, cols 0..=1, values 42 and 43.
+        let mut valid = Vec::new();
+        valid.extend_from_slice(&0u16.to_le_bytes());
+        valid.extend_from_slice(&0u16.to_le_bytes());
+        valid.extend_from_slice(&0u16.to_le_bytes());
+        valid.extend_from_slice(&((42u32 << 2) | 0x02).to_le_bytes());
+        valid.extend_from_slice(&0u16.to_le_bytes());
+        valid.extend_from_slice(&((43u32 << 2) | 0x02).to_le_bytes());
+        valid.extend_from_slice(&1u16.to_le_bytes());
+        parse_mul_rk(&valid, &mut cells, &[], false).unwrap();
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[0].get_position(), (0, 0));
+        assert_eq!(cells[0].get_value(), &Data::Int(42));
+        assert_eq!(cells[1].get_position(), (0, 1));
+        assert_eq!(cells[1].get_value(), &Data::Int(43));
     }
 }

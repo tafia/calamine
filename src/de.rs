@@ -231,7 +231,7 @@ impl RangeDeserializerBuilder<'_, &str> {
     /// }
     ///
     /// fn main() -> Result<(), Error> {
-    ///     let path = format!("{}/tests/temperature.xlsx", env!("CARGO_MANIFEST_DIR"));
+    ///     let path = "tests/temperature.xlsx";
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
     ///     let range = workbook.worksheet_range("Sheet1")?;
     ///     let mut iter =
@@ -303,7 +303,7 @@ impl RangeDeserializerBuilder<'_, &str> {
 /// ```
 /// # use calamine::{open_workbook, Error, Xlsx, Reader, RangeDeserializerBuilder};
 /// fn main() -> Result<(), Error> {
-///     let path = format!("{}/tests/temperature.xlsx", env!("CARGO_MANIFEST_DIR"));
+///     let path = "tests/temperature.xlsx";
 ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
 ///     let range = workbook.worksheet_range("Sheet1")?;
 ///

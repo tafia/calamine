@@ -11,7 +11,6 @@ use calamine::{
     Xls, XlsError, Xlsb, Xlsx, XlsxFormulaMetadata,
 };
 use calamine::{CellErrorType::*, Data};
-use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufReader, Cursor};
 use std::sync::Once;
@@ -746,6 +745,23 @@ fn test_xlsb_formula_reference_operators() {
 }
 
 #[test]
+fn test_xlsb_formula_choose() {
+    // Test that xlsb CHOOSE() formulas are read whatever their number of
+    // choices.
+    let mut excel: Xlsb<_> = wb("formula_choose.xlsb");
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    range_eq!(
+        formulas,
+        [
+            ["CHOOSE(1,\"a\")"],
+            ["CHOOSE(2,\"a\",\"b\")"],
+            ["CHOOSE(3,\"a\",\"b\",\"c\")"],
+            ["CHOOSE(4,\"a\",\"b\",\"c\",\"d\")"],
+        ]
+    );
+}
+
+#[test]
 fn test_xlsb_formula() {
     // Test that worksheet formulas are read from every sheet of an xlsb file
     // and that a formula using a defined name is read as written.
@@ -1106,6 +1122,38 @@ fn test_xls_mul_rk() {
     let mut xls: Xls<_> = wb("adhocallbabynames1996to2016.xls");
     let range = xls.worksheet_range("Boys").unwrap();
     assert_eq!(range.get_value((6, 2)), Some(&Float(9.)));
+}
+
+#[test]
+fn test_xls_mul_rk_inverted_columns() {
+    // Test that a MulRk record whose colLast is below colFirst returns a length
+    // error instead of panicking with arithmetic overflow. See issue #847.
+    let path = test_path("mulrk_inverted_columns.xls");
+    assert!(matches!(
+        open_workbook::<Xls<_>, _>(&path),
+        Err(XlsError::Len {
+            typ: "MulRk column",
+            expected: 5,
+            found: 2,
+        })
+    ));
+    assert!(open_workbook_auto(&path).is_err());
+}
+
+#[test]
+fn test_xls_mul_rk_column_count_overflow() {
+    // Test that a MulRk record with colFirst = 0 and colLast = u16::MAX returns
+    // a length error instead of overflowing u16 addition. See issue #847.
+    let path = test_path("mulrk_column_count_overflow.xls");
+    assert!(matches!(
+        open_workbook::<Xls<_>, _>(&path),
+        Err(XlsError::Len {
+            typ: "rk",
+            expected: 393_222,
+            found: 6,
+        })
+    ));
+    assert!(open_workbook_auto(&path).is_err());
 }
 
 #[test]
@@ -1808,200 +1856,6 @@ fn test_xlsm_simple_range() {
 }
 
 #[test]
-#[allow(deprecated)]
-fn test_xlsx_merged_regions() {
-    // Test that merged regions are loaded for all sheets and looked up by sheet
-    // name with the deprecated API.
-    use calamine::Dimensions;
-    use std::string::String;
-    let mut excel: Xlsx<_> = wb("merged_range.xlsx");
-    excel.load_merged_regions().unwrap();
-    assert_eq!(
-        excel
-            .merged_regions()
-            .iter()
-            .map(|(o1, o2, o3)| (o1.to_string(), o2.to_string(), *o3))
-            .collect::<BTreeSet<(String, String, Dimensions)>>(),
-        [
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 0), (1, 0))
-            ), // A1:A2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 1), (1, 1))
-            ), // B1:B2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 2), (1, 3))
-            ), // C1:D2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((2, 2), (2, 3))
-            ), // C3:D3
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((3, 2), (3, 3))
-            ), // C4:D4
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 4), (1, 4))
-            ), // E1:E2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 5), (1, 5))
-            ), // F1:F2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 6), (1, 6))
-            ), // G1:G2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 7), (1, 7))
-            ), // H1:H2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 0), (3, 0))
-            ), // A1:A4
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 1), (1, 1))
-            ), // B1:B2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 2), (1, 3))
-            ), // C1:D2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((2, 2), (3, 3))
-            ), // C3:D4
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 4), (1, 4))
-            ), // E1:E2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 5), (3, 7))
-            ), // F1:H4
-        ]
-        .into_iter()
-        .collect::<BTreeSet<(String, String, Dimensions)>>(),
-    );
-    assert_eq!(
-        excel
-            .merged_regions_by_sheet("Sheet1")
-            .iter()
-            .map(|&(o1, o2, o3)| (o1.to_string(), o2.to_string(), *o3))
-            .collect::<BTreeSet<(String, String, Dimensions)>>(),
-        [
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 0), (1, 0))
-            ), // A1:A2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 1), (1, 1))
-            ), // B1:B2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 2), (1, 3))
-            ), // C1:D2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((2, 2), (2, 3))
-            ), // C3:D3
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((3, 2), (3, 3))
-            ), // C4:D4
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 4), (1, 4))
-            ), // E1:E2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 5), (1, 5))
-            ), // F1:F2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 6), (1, 6))
-            ), // G1:G2
-            (
-                "Sheet1".to_string(),
-                "xl/worksheets/sheet1.xml".to_string(),
-                Dimensions::new((0, 7), (1, 7))
-            ), // H1:H2
-        ]
-        .into_iter()
-        .collect::<BTreeSet<(String, String, Dimensions)>>(),
-    );
-    assert_eq!(
-        excel
-            .merged_regions_by_sheet("Sheet2")
-            .iter()
-            .map(|&(o1, o2, o3)| (o1.to_string(), o2.to_string(), *o3))
-            .collect::<BTreeSet<(String, String, Dimensions)>>(),
-        [
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 0), (3, 0))
-            ), // A1:A4
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 1), (1, 1))
-            ), // B1:B2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 2), (1, 3))
-            ), // C1:D2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((2, 2), (3, 3))
-            ), // C3:D4
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 4), (1, 4))
-            ), // E1:E2
-            (
-                "Sheet2".to_string(),
-                "xl/worksheets/sheet2.xml".to_string(),
-                Dimensions::new((0, 5), (3, 7))
-            ), // F1:H4
-        ]
-        .into_iter()
-        .collect::<BTreeSet<(String, String, Dimensions)>>(),
-    );
-}
-
-#[test]
 fn test_xlsx_invalid_relationship_errors() {
     // Test that a corrupted file with an invalid relationship returns an error
     // instead of panicking. See issue #252.
@@ -2108,24 +1962,6 @@ fn test_xls_repeated_reads_are_consistent() -> Result<(), calamine::Error> {
 }
 
 #[test]
-#[allow(deprecated)]
-fn test_xlsx_merge_cells() {
-    // Test that merged cells are read from a worksheet with the deprecated API.
-    // See issue #305.
-    let mut excel: Xlsx<_> = wb("merge_cells.xlsx");
-    let merge_cells = excel.worksheet_merge_cells_at(0).unwrap().unwrap();
-
-    assert_eq!(
-        merge_cells,
-        [
-            Dimensions::new((0, 0), (0, 1)),
-            Dimensions::new((1, 0), (3, 0)),
-            Dimensions::new((1, 1), (3, 3))
-        ]
-    );
-}
-
-#[test]
 fn test_xlsx_merge_cells_by_sheet_name() {
     // Test that merged cells are read by sheet name.
     let mut excel: Xlsx<_> = wb("merge_cells.xlsx");
@@ -2221,40 +2057,36 @@ fn test_xlsx_merge_cells_by_sheet_id_out_of_range() {
 #[test]
 fn test_xlsx_merge_cells_all_sheets_by_name() {
     // Test that merged cells are read for every sheet by name.
-    use calamine::Dimensions;
-    use std::collections::BTreeSet;
     let mut excel: Xlsx<_> = wb("merged_range.xlsx");
-    let sheet_names = excel.sheet_names();
 
-    let all: BTreeSet<(std::string::String, Dimensions)> = sheet_names
-        .iter()
-        .flat_map(|name| {
-            excel
-                .merge_cells_by_sheet_name(name)
-                .unwrap()
-                .into_iter()
-                .map(|d| (name.clone(), d))
-                .collect::<Vec<(std::string::String, Dimensions)>>()
-        })
-        .collect();
-
-    assert_eq!(all.len(), 15); // 9 in Sheet1 + 6 in Sheet2.
-}
-
-#[test]
-#[allow(deprecated)]
-fn test_xls_merge_cells() {
-    // Test that merged cells are read from a worksheet with the deprecated API.
-    // See issue #305.
-    let excel: Xls<_> = wb("merge_cells.xls");
-    let merge_cells = excel.worksheet_merge_cells_at(0).unwrap();
+    let merge_cells = excel.merge_cells_by_sheet_name("Sheet1").unwrap();
 
     assert_eq!(
         merge_cells,
         [
-            Dimensions::new((0, 0), (0, 1)),
-            Dimensions::new((1, 0), (3, 0)),
-            Dimensions::new((1, 1), (3, 3))
+            Dimensions::new((0, 7), (1, 7)), // H1:H2
+            Dimensions::new((0, 0), (1, 0)), // A1:A2
+            Dimensions::new((0, 1), (1, 1)), // B1:B2
+            Dimensions::new((0, 2), (1, 3)), // C1:D2
+            Dimensions::new((2, 2), (2, 3)), // C3:D3
+            Dimensions::new((3, 2), (3, 3)), // C4:D4
+            Dimensions::new((0, 4), (1, 4)), // E1:E2
+            Dimensions::new((0, 5), (1, 5)), // F1:F2
+            Dimensions::new((0, 6), (1, 6)), // G1:G2
+        ]
+    );
+
+    let merge_cells = excel.merge_cells_by_sheet_name("Sheet2").unwrap();
+
+    assert_eq!(
+        merge_cells,
+        [
+            Dimensions::new((0, 0), (3, 0)), // A1:A4
+            Dimensions::new((2, 2), (3, 3)), // C3:D4
+            Dimensions::new((0, 5), (3, 7)), // F1:H4
+            Dimensions::new((0, 1), (1, 1)), // B1:B2
+            Dimensions::new((0, 2), (1, 3)), // C1:D2
+            Dimensions::new((0, 4), (1, 4)), // E1:E2
         ]
     );
 }
@@ -2582,6 +2414,19 @@ fn test_xls_formula_references() {
             ["SUM(Sheet2!$A$1:$B$2)"],
             ["SUM(Sheet2!$A1:B$2)"],
         ]
+    );
+}
+
+#[test]
+fn test_xls_formula_ptg_mem_tokens() {
+    // Test that formulas with a reference subexpression behind a PtgMemFunc
+    // token, such as intersections and unions, are read from xls formulas. The
+    // file was written by LibreOffice.
+    let mut excel: Xls<_> = wb("formula_ptg_mem.xls");
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    range_eq!(
+        formulas,
+        [["A1:C3 B1:B3"], ["SUM((A1,B2))"], ["SUM(A1:A3 A2:C2)"],]
     );
 }
 
@@ -4001,6 +3846,19 @@ fn test_xls_malformed_format() {
 }
 
 #[test]
+fn test_xls_biff5_format_string_length() {
+    // Test that BIFF5 Format records are read with an 8-bit string length so
+    // that a "GENERAL" format isn't truncated and its numbers aren't read as
+    // dates. See issue #870.
+    let mut xls: Xls<_> = wb("malformed_format.xls");
+    let range = xls.worksheet_range_at(0).unwrap().unwrap();
+
+    assert_eq!(range.get((1, 0)), Some(&Int(1)));
+    assert_eq!(range.get((1, 7)), Some(&Int(8)));
+    assert!(range.used_cells().all(|(_, _, c)| !c.is_datetime()));
+}
+
+#[test]
 fn test_xls_oom_allocation() {
     // Test that xls files with bogus allocation sizes open or fail with a Cfb
     // error instead of exhausting memory.
@@ -4050,6 +3908,43 @@ fn test_xls_sst_continue() {
         range.get_value((135, 0)).unwrap(),
         &String("New CONTINUE block".into())
     );
+}
+
+#[test]
+fn test_xls_sst_truncated_rich_extended_header() {
+    // Test that SST strings with fRichSt or fExtSt set and truncated optional
+    // header bytes return a length error instead of panicking. See issue #847.
+    let cases = [
+        ("sst_truncated_rich_header.xls", 2),
+        ("sst_truncated_ext_header.xls", 4),
+    ];
+    for (name, expected_len) in cases {
+        let path = test_path(name);
+        assert!(
+            matches!(
+                open_workbook::<Xls<_>, _>(&path),
+                Err(XlsError::Len {
+                    typ: "rich extended string",
+                    expected,
+                    found: 0,
+                }) if expected == expected_len
+            ),
+            "{name}: expected rich extended string length error"
+        );
+        assert!(open_workbook_auto(&path).is_err());
+    }
+}
+
+#[test]
+fn test_xls_sst_empty_continue() {
+    // Test that an SST string followed by a zero-length CONTINUE record returns
+    // an error instead of panicking. See issue #847.
+    let path = test_path("sst_empty_continue.xls");
+    assert!(matches!(
+        open_workbook::<Xls<_>, _>(&path),
+        Err(XlsError::ContinueRecordTooShort)
+    ));
+    assert!(open_workbook_auto(&path).is_err());
 }
 
 // Test that a part name in sentence case instead of camel case is found. The
@@ -4621,6 +4516,19 @@ fn test_xlsx_inline_str_cdata() {
 }
 
 #[test]
+fn test_xlsx_cell_values_and_formulas_in_cdata() {
+    // Test plain text, CDATA and mixed content in <v> and <f>. See issue #877.
+    let mut excel: Xlsx<_> = wb("cell_cdata.xlsx");
+    let values = excel.worksheet_range("Sheet1").unwrap();
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    for row in 0..3 {
+        assert_eq!(values.get_value((row, 0)), Some(&Float(42.0)));
+        assert_eq!(values.get_value((row, 1)), Some(&Float(43.0)));
+        assert_eq!(formulas.get_value((row, 1)).unwrap(), "A1+1");
+    }
+}
+
+#[test]
 fn test_xls_formula_date_format() {
     let mut wb: Xls<_> = wb("formula-date-format.xls");
     let range = wb.worksheet_range("Sheet1").unwrap();
@@ -5050,8 +4958,7 @@ fn test_ods_workbook_properties() {
 
 #[test]
 fn test_ods_workbook_properties_auto() {
-    let mut excel =
-        open_workbook_auto(format!("{}/tests/issues.ods", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let mut excel = open_workbook_auto(test_path("issues.ods")).unwrap();
     let props = excel.workbook_properties().expect("workbook properties");
 
     assert_eq!(
@@ -5111,11 +5018,7 @@ fn test_xls_custom_properties() {
 
 #[test]
 fn test_xls_workbook_properties_auto() {
-    let mut excel = open_workbook_auto(format!(
-        "{}/tests/repeated_reads_are_consistent.xls",
-        env!("CARGO_MANIFEST_DIR")
-    ))
-    .unwrap();
+    let mut excel = open_workbook_auto(test_path("repeated_reads_are_consistent.xls")).unwrap();
     let props = excel.workbook_properties().expect("workbook properties");
 
     assert_eq!(props.creator.as_deref(), Some("微软用户"));
@@ -5353,6 +5256,31 @@ fn test_xlsx_all_styles() {
             false,
         ))
     );
+}
+
+#[test]
+fn test_xlsx_builtin_currency_formats() {
+    // Test that the built-in currency formats 5 to 8 return their format codes
+    // when the file doesn't define them, as XlsxWriter and openpyxl write them.
+    let mut xlsx: Xlsx<_> = wb("builtin_currency_formats.xlsx");
+    let styles = xlsx.worksheet_style("Sheet1").unwrap();
+
+    let expected = [
+        (0, 5, "\"$\"#,##0_);\\(\"$\"#,##0\\)"),
+        (1, 6, "\"$\"#,##0_);[Red]\\(\"$\"#,##0\\)"),
+        (2, 7, "\"$\"#,##0.00_);\\(\"$\"#,##0.00\\)"),
+        (3, 8, "\"$\"#,##0.00_);[Red]\\(\"$\"#,##0.00\\)"),
+    ];
+    for (row, id, code) in expected {
+        let format = styles
+            .get((row, 0))
+            .unwrap()
+            .number_format
+            .as_ref()
+            .unwrap();
+        assert_eq!(format.format_id, Some(id));
+        assert_eq!(format.format_code, code);
+    }
 }
 
 #[test]
@@ -5872,6 +5800,22 @@ fn test_xlsb_truncated_name_record() {
 }
 
 #[test]
+fn test_xlsb_nested_formula_depth() {
+    // Test that a defined name whose formula nests PtgMemFunc subexpressions
+    // as deeply as the format allows returns an error instead of overflowing
+    // the stack. See issue #847.
+    let path = test_path("nested_formula_depth.xlsb");
+
+    assert!(
+        matches!(
+            open_workbook::<Xlsb<_>, _>(path),
+            Err(calamine::XlsbError::FormulaDepth(64))
+        ),
+        "Expected XlsbError::FormulaDepth"
+    );
+}
+
+#[test]
 fn test_xlsb_unknown_record_before_names() {
     // Test that the body of an unsupported record is skipped and not read as the
     // next record. See issue #760.
@@ -5906,6 +5850,21 @@ fn test_xlsb_sheet_relationship_not_found() {
         ),
         "Expected XlsbError::Unrecognized"
     );
+}
+
+#[test]
+fn test_xlsb_relationships_namespace_prefix() {
+    // Test that the relationships in workbook.bin.rels are read when their
+    // elements have a namespace prefix, as Python's ElementTree writes them.
+    // See issue #862.
+    let mut xlsb: Xlsb<_> = wb("relationships_namespace_prefix.xlsb");
+    assert_eq!(xlsb.sheet_names(), vec!["Sheet1", "Sheet2"]);
+
+    let range = xlsb.worksheet_range("Sheet1").unwrap();
+    range_eq!(range, [[String("first".to_string())]]);
+
+    let range = xlsb.worksheet_range("Sheet2").unwrap();
+    range_eq!(range, [[String("second".to_string())]]);
 }
 
 #[test]
@@ -5949,6 +5908,74 @@ fn test_xlsb_empty_wb_prop_record() {
             open_workbook::<Xlsb<_>, _>(path),
             Err(calamine::XlsbError::Unrecognized {
                 typ: "BrtWbProp record length",
+                ..
+            })
+        ),
+        "Expected XlsbError::Unrecognized"
+    );
+}
+
+#[test]
+fn test_xlsb_empty_begin_sst_record() {
+    // Test that a BrtBeginSst record with no data returns an error instead of
+    // panicking. See issue #847.
+    let path = test_path("empty_begin_sst_record.xlsb");
+    assert!(
+        matches!(
+            open_workbook::<Xlsb<_>, _>(path),
+            Err(calamine::XlsbError::Unrecognized {
+                typ: "BrtBeginSst record length",
+                ..
+            })
+        ),
+        "Expected XlsbError::Unrecognized"
+    );
+}
+
+#[test]
+fn test_xlsb_empty_begin_fmts_record() {
+    // Test that a BrtBeginFmts record with no data returns an error instead of
+    // panicking. See issue #847.
+    let path = test_path("empty_begin_fmts_record.xlsb");
+    assert!(
+        matches!(
+            open_workbook::<Xlsb<_>, _>(path),
+            Err(calamine::XlsbError::Unrecognized {
+                typ: "BrtBeginFmts record length",
+                ..
+            })
+        ),
+        "Expected XlsbError::Unrecognized"
+    );
+}
+
+#[test]
+fn test_xlsb_empty_begin_cell_xfs_record() {
+    // Test that a BrtBeginCellXFs record with no data returns an error instead
+    // of panicking. See issue #847.
+    let path = test_path("empty_begin_cell_xfs_record.xlsb");
+    assert!(
+        matches!(
+            open_workbook::<Xlsb<_>, _>(path),
+            Err(calamine::XlsbError::Unrecognized {
+                typ: "BrtBeginCellXFs record length",
+                ..
+            })
+        ),
+        "Expected XlsbError::Unrecognized"
+    );
+}
+
+#[test]
+fn test_xlsb_empty_extern_sheet_record() {
+    // Test that a BrtExternSheet record with no data returns an error instead
+    // of panicking. See issue #847.
+    let path = test_path("empty_extern_sheet_record.xlsb");
+    assert!(
+        matches!(
+            open_workbook::<Xlsb<_>, _>(path),
+            Err(calamine::XlsbError::Unrecognized {
+                typ: "BrtExternSheet record length",
                 ..
             })
         ),
@@ -6370,11 +6397,64 @@ fn test_all_zip_local_header_mismatch_vba() {
 }
 
 #[test]
+fn test_xlsx_zip_local_header_time_mismatch() {
+    // Test that a file whose zip local headers have a different last modified
+    // time than the central directory can be read. See issue #844.
+    let mut excel: Xlsx<_> = wb("zip_time_mismatch.xlsx");
+    let range = excel.worksheet_range("Sheet1").unwrap();
+
+    assert_eq!(range.get_value((0, 0)), Some(&String("label".to_string())));
+}
+
+#[test]
 #[should_panic(expected = "invalid range bounds")]
 fn test_all_range_new_end_column_before_start() {
     // Test that a range whose end column is before its start column panics,
     // even though its end row is after its start row.
     let _ = Range::<Data>::new((0, 5), (3, 1));
+}
+
+#[test]
+fn test_all_range_into_rows() {
+    // Test that empty ranges yield no rows and offset ranges move cells
+    // in row order without cloning. See issue #173.
+    let mut empty = Range::<Data>::empty().into_rows();
+    assert_eq!(empty.size_hint(), (0, Some(0)));
+    assert_eq!(empty.next(), None);
+
+    let label = std::string::String::from("first");
+    let label_ptr = label.as_ptr();
+    let mut range = Range::new((3, 4), (4, 5));
+    range.set_value((3, 4), Data::String(label));
+    range.set_value((4, 5), Data::Int(42));
+
+    let mut rows = range.into_rows();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.size_hint(), (2, Some(2)));
+
+    let cloned = rows.clone();
+    assert_eq!(cloned.len(), 2);
+
+    let first = rows.next().unwrap();
+    let expected_first = vec![
+        Data::String(std::string::String::from("first")),
+        Data::Empty,
+    ];
+    assert_eq!(first, expected_first);
+
+    let Data::String(label) = &first[0] else {
+        panic!("expected a string cell");
+    };
+    assert_eq!(label.as_ptr(), label_ptr);
+    assert_eq!(rows.size_hint(), (1, Some(1)));
+    assert_eq!(rows.next(), Some(vec![Data::Empty, Data::Int(42)]));
+    assert_eq!(rows.len(), 0);
+    assert_eq!(rows.next(), None);
+
+    let mut xlsx: Xlsx<_> = wb("xlsx_v_whitespace.xlsx");
+    let sheet = xlsx.worksheet_range("Sheet1").unwrap();
+    let expected: Vec<Vec<Data>> = sheet.rows().map(|r| r.to_vec()).collect();
+    assert_eq!(sheet.into_rows().collect::<Vec<_>>(), expected);
 }
 
 // Where possible try to avoid adding tests to the end of the file since that it

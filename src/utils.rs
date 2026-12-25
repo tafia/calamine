@@ -11,7 +11,7 @@ use std::io::{Read, Seek};
 
 use quick_xml::{escape::resolve_xml_entity, events::BytesRef};
 use zip::read::{ZipArchive, ZipFile, ZipReadOptions};
-use zip::result::ZipResult;
+use zip::result::{ZipError, ZipResult};
 
 use crate::Dimensions;
 
@@ -218,6 +218,16 @@ pub(crate) fn quote_sheet_name(name: &str) -> Cow<'_, str> {
         Cow::Owned(format!("'{}'", name.replace('\'', "''")))
     } else {
         Cow::Borrowed(name)
+    }
+}
+
+/// Double the quotes in the string literal written to `formula[start..]`, as
+/// a string literal in a formula such as `"say ""hi"""` needs.
+pub(crate) fn escape_formula_string(formula: &mut String, start: usize) {
+    if formula[start..].contains('"') {
+        let escaped = formula[start..].replace('"', "\"\"");
+        formula.truncate(start);
+        formula.push_str(&escaped);
     }
 }
 
@@ -478,7 +488,13 @@ pub(crate) fn zip_entry_by_index<RS: Read + Seek>(
     zip: &mut ZipArchive<RS>,
     index: usize,
 ) -> ZipResult<ZipFile<'_, RS>> {
-    zip.by_index_with_options(index, checked_read_options())
+    if let Err(error) = zip.by_index_with_options(index, checked_read_options()) {
+        if !is_time_mismatch(&error) {
+            return Err(error);
+        }
+    }
+
+    zip.by_index(index)
 }
 
 /// Open the zip entry with an exact name, and check that its local header
@@ -487,12 +503,20 @@ pub(crate) fn zip_entry_by_name<'a, RS: Read + Seek>(
     zip: &'a mut ZipArchive<RS>,
     name: &str,
 ) -> ZipResult<ZipFile<'a, RS>> {
-    zip.by_name_with_options(name, checked_read_options())
+    let index = zip.index_for_name(name).ok_or(ZipError::FileNotFound)?;
+    zip_entry_by_index(zip, index)
 }
 
 /// Read options that check the local header of a zip entry.
 fn checked_read_options() -> ZipReadOptions<'static> {
     ZipReadOptions::new().enforce_header_consistency(true)
+}
+
+/// Check if a zip error is for a local header whose last modified time differs
+/// from the central directory.
+fn is_time_mismatch(error: &ZipError) -> bool {
+    matches!(error, ZipError::InvalidArchive(message)
+        if message.starts_with("header inconsistency detected: last modified time mismatch"))
 }
 
 /// Lookup table from a workbook part path to the index of its zip entry.

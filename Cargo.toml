@@ -1,6 +1,6 @@
 [package]
 name = "calamine"
-version = "0.40.0"
+version = "0.41.0"
 authors = ["Johann Tuffe <tafia973@gmail.com>"]
 repository = "https://github.com/tafia/calamine"
 documentation = "https://docs.rs/calamine"
@@ -43,6 +43,11 @@ harness = false
 [[example]]
 name = "read_picture_data"
 required-features = ["picture"]
+
+# Example that requires the `chrono` feature.
+[[example]]
+name = "read_datetimes"
+required-features = ["chrono"]
 
 [features]
 default = []

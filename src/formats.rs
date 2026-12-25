@@ -132,6 +132,12 @@ pub(crate) fn builtin_format_code_by_id(id: u32) -> Option<&'static str> {
         2 => Some("0.00"),
         3 => Some("#,##0"),
         4 => Some("#,##0.00"),
+        // The currency formats depend on the locale. These are the en-US codes
+        // that Excel writes.
+        5 => Some("\"$\"#,##0_);\\(\"$\"#,##0\\)"),
+        6 => Some("\"$\"#,##0_);[Red]\\(\"$\"#,##0\\)"),
+        7 => Some("\"$\"#,##0.00_);\\(\"$\"#,##0.00\\)"),
+        8 => Some("\"$\"#,##0.00_);[Red]\\(\"$\"#,##0.00\\)"),
         9 => Some("0%"),
         10 => Some("0.00%"),
         11 => Some("0.00E+00"),

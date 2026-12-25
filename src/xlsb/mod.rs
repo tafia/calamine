@@ -16,7 +16,6 @@ use log::debug;
 
 use encoding_rs::UTF_16LE;
 use quick_xml::events::Event;
-use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
 use zip::read::{ZipArchive, ZipFile};
 use zip::result::ZipError;
@@ -25,9 +24,9 @@ use crate::attrs::{decode_attr, RawAttributes};
 use crate::datatype::DataRef;
 use crate::formats::{builtin_format_by_code, detect_custom_number_format, CellFormat};
 use crate::utils::{
-    check_token_len, push_cell_ref, quote_external_sheet_name, quote_sheet_name, read_f64,
-    read_i32, read_u16, read_u32, read_usize, zip_entry_by_name, TokenLenError, ZipPathCache,
-    COLUMN_MASK, COL_RELATIVE, ROW_RELATIVE,
+    check_token_len, escape_formula_string, push_cell_ref, quote_external_sheet_name,
+    quote_sheet_name, read_f64, read_i32, read_u16, read_u32, read_usize, zip_entry_by_name,
+    TokenLenError, ZipPathCache, COLUMN_MASK, COL_RELATIVE, ROW_RELATIVE,
 };
 #[cfg(feature = "picture")]
 use crate::utils::{picture_extension, zip_entry_by_index};
@@ -37,6 +36,10 @@ use crate::{
     Cell, Data, Dimensions, HeaderRow, Metadata, Range, Reader, ReaderRef, Sheet, SheetType,
     SheetVisible, WorkbookProperties,
 };
+
+/// Maximum nesting depth of the subexpressions in a formula. This is the
+/// maximum number of nested functions in an Excel formula.
+const MAX_FORMULA_DEPTH: usize = 64;
 
 /// An enum for XLSB specific errors.
 #[derive(Debug)]
@@ -93,6 +96,10 @@ pub enum XlsbError {
 
     /// Unsupported token in a formula.
     Ptg(u8),
+
+    /// A formula's subexpressions are nested more deeply than the maximum
+    /// depth.
+    FormulaDepth(usize),
 
     /// Unrecognized cell error value.
     CellError(u8),
@@ -198,6 +205,9 @@ impl std::fmt::Display for XlsbError {
             XlsbError::IfTab(t) => write!(f, "Unsupported iftab {t:X}"),
             XlsbError::BErr(t) => write!(f, "Unsupported BErr {t:X}"),
             XlsbError::Ptg(t) => write!(f, "Unsupported Ptg {t:X}"),
+            XlsbError::FormulaDepth(max) => {
+                write!(f, "Formula nesting exceeds the maximum depth of {max}")
+            }
             XlsbError::CellError(t) => write!(f, "Unsupported Cell Error code {t:X}"),
             XlsbError::Len {
                 typ,
@@ -274,7 +284,7 @@ impl<RS: Read + Seek> Xlsb<RS> {
 
                 loop {
                     match xml.read_event_into(&mut buf) {
-                        Ok(Event::Start(e)) if e.name() == QName("Relationship") => {
+                        Ok(Event::Start(e)) if e.local_name().as_ref() == "Relationship" => {
                             let (id, target) = get_attrs!(e, "Id" => id, "Target" => target)?;
                             if let (Some(id), Some(target)) = (id, target) {
                                 relationships.insert(id.to_string(), decode_attr(target)?);
@@ -307,7 +317,8 @@ impl<RS: Read + Seek> Xlsb<RS> {
             match iter.read_type()? {
                 0x0267 => {
                     // BrtBeginFmts
-                    let _len = iter.fill_buffer(&mut buf)?;
+                    let len = iter.fill_buffer(&mut buf)?;
+                    check_record_len("BrtBeginFmts record length", len, 4)?;
                     let len = read_usize(&buf);
 
                     for _ in 0..len {
@@ -320,7 +331,8 @@ impl<RS: Read + Seek> Xlsb<RS> {
                 }
                 0x0269 => {
                     // BrtBeginCellXFs
-                    let _len = iter.fill_buffer(&mut buf)?;
+                    let len = iter.fill_buffer(&mut buf)?;
+                    check_record_len("BrtBeginCellXFs record length", len, 4)?;
                     let len = read_usize(&buf);
                     for _ in 0..len {
                         let _ = iter.next_skip_blocks(0x002F, &[], &mut buf)?; // BrtXF
@@ -359,7 +371,8 @@ impl<RS: Read + Seek> Xlsb<RS> {
             };
         let mut buf = Vec::with_capacity(1024);
 
-        let _ = iter.next_skip_blocks(0x009F, &[], &mut buf)?; // BrtBeginSst
+        let len = iter.next_skip_blocks(0x009F, &[], &mut buf)?; // BrtBeginSst
+        check_record_len("BrtBeginSst record length", len, 8)?;
         let len = read_usize(&buf[4..8]);
 
         // BrtSSTItems
@@ -527,15 +540,18 @@ impl<RS: Read + Seek> Xlsb<RS> {
                 }
                 0x016A => {
                     // BrtExternSheet
-                    let _len = iter.fill_buffer(&mut buf)?;
+                    let len = iter.fill_buffer(&mut buf)?;
+                    check_record_len("BrtExternSheet record length", len, 4)?;
                     let cxti = read_u32(&buf[..4]) as usize;
                     if cxti < 1_000_000 {
                         self.extern_sheets.reserve(cxti);
                     }
                     let sheets = &self.sheets;
                     let supporting_books = &supporting_books;
-                    let extern_sheets = buf[4..]
-                        .chunks(12)
+                    let extern_sheets = buf[4..len]
+                        .as_chunks::<12>()
+                        .0
+                        .iter()
                         .map(|xti| {
                             let book = supporting_books.get(read_u32(&xti[..4]) as usize);
                             match (read_i32(&xti[4..8]), book) {
@@ -1199,10 +1215,22 @@ pub(crate) fn shared_formula_anchor_row(rgce: &[u8]) -> Option<u32> {
 /// and `PtgAreaN`, which are the ones shared and array formulas are built from,
 /// store offsets from the cell being evaluated rather than absolute positions.
 fn parse_formula(
+    rgce: &[u8],
+    sheets: &[String],
+    names: &[(String, String)],
+    anchor: (u32, u32),
+) -> Result<String, XlsbError> {
+    parse_formula_at_depth(rgce, sheets, names, anchor, 0)
+}
+
+/// Parse a formula, or a subexpression of a formula at a nesting `depth`. See
+/// [`parse_formula()`].
+fn parse_formula_at_depth(
     mut rgce: &[u8],
     sheets: &[String],
     names: &[(String, String)],
     anchor: (u32, u32),
+    depth: usize,
 ) -> Result<String, XlsbError> {
     if rgce.is_empty() {
         return Ok(String::new());
@@ -1320,11 +1348,13 @@ fn parse_formula(
                 check_token_len("PtgStr", rgce, 2)?;
                 let cch = read_u16(&rgce[0..2]) as usize;
                 check_token_len("PtgStr", rgce, 2 + 2 * cch)?;
+                let start = formula.len();
                 formula.push_str(
                     &UTF_16LE
                         .decode_without_bom_handling(&rgce[2..2 + 2 * cch])
                         .0,
                 );
+                escape_formula_string(&mut formula, start);
                 formula.push('\"');
                 rgce = &rgce[2 + 2 * cch..];
             }
@@ -1355,8 +1385,10 @@ fn parse_formula(
                         rgce = &rgce[2..];
                     }
                     0x04 => {
-                        check_token_len("PtgAttrChoose", rgce, 10)?;
-                        rgce = &rgce[10..];
+                        check_token_len("PtgAttrChoose", rgce, 2)?;
+                        let n = read_u16(&rgce[..2]) as usize + 1;
+                        check_token_len("PtgAttrChoose", &rgce[2..], 2 * n)?;
+                        rgce = &rgce[2 + 2 * n..];
                     }
                     0x10 => {
                         check_token_len("PtgAttrSum", rgce, 2)?;
@@ -1526,7 +1558,14 @@ fn parse_formula(
                 let cce = read_u16(rgce) as usize;
                 rgce = &rgce[2..];
                 check_token_len("PtgMem subexpression", rgce, cce)?;
-                let f = parse_formula(&rgce[..cce], sheets, names, anchor)?;
+
+                // Limit the nesting of subexpressions so that a deeply nested
+                // formula can't overflow the stack.
+                if depth >= MAX_FORMULA_DEPTH {
+                    return Err(XlsbError::FormulaDepth(MAX_FORMULA_DEPTH));
+                }
+
+                let f = parse_formula_at_depth(&rgce[..cce], sheets, names, anchor, depth + 1)?;
                 stack.push(formula.len());
                 formula.push_str(&f);
                 rgce = &rgce[cce..];
@@ -1583,7 +1622,10 @@ fn xlsx_error_to_xlsb(e: crate::xlsx::XlsxError) -> XlsbError {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_formula, read_area_n, read_ref_n, shared_formula_anchor_row, XlsbError};
+    use super::{
+        parse_formula, read_area_n, read_ref_n, shared_formula_anchor_row, XlsbError,
+        MAX_FORMULA_DEPTH,
+    };
     use crate::utils::{COLUMN_MASK, COL_RELATIVE, ROW_RELATIVE};
 
     /// Build a column field: a 14-bit column followed by the column and row
@@ -1754,6 +1796,21 @@ mod tests {
     }
 
     #[test]
+    fn test_xlsb_formula_string_with_quotes() {
+        // Test that a double quote in a PtgStr string literal is doubled in the
+        // formula text, as Excel writes it.
+        let mut rgce = vec![0x17, 3, 0];
+        for c in "a\"b".encode_utf16() {
+            rgce.extend_from_slice(&c.to_le_bytes());
+        }
+        assert_eq!(parse_formula(&rgce, &[], &[], (0, 0)).unwrap(), r#""a""b""#);
+
+        // A literal that is only a quote.
+        let rgce = [0x17, 1, 0, b'"', 0];
+        assert_eq!(parse_formula(&rgce, &[], &[], (0, 0)).unwrap(), r#""""""#);
+    }
+
+    #[test]
     fn test_shared_formula_anchor_row() {
         // Test that a lone PtgExp is recognised as a shared formula cell and
         // the first row of its shared formula's range is read.
@@ -1808,7 +1865,7 @@ mod tests {
             // PtgAttrSemi.
             (&int1, &[0x19, 0x01, 0x00, 0x00]),
             // PtgAttrChoose.
-            (&int1, &[0x19, 0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            (&int1, &[0x19, 0x04, 0x00, 0x00, 0x00, 0x00]),
             // PtgAttrSum.
             (&int1, &[0x19, 0x10, 0x00, 0x00]),
             // PtgErr.
@@ -1899,5 +1956,20 @@ mod tests {
         let names = [("Name1".to_string(), String::new())];
         let rgce = [0x23, 0x00, 0x00, 0x00, 0x00];
         assert_eq!(parse_formula(&rgce, &[], &names, (0, 0)).unwrap(), "");
+    }
+
+    #[test]
+    fn test_parse_formula_nested_depth() {
+        // Test that PtgMemFunc subexpressions nested up to the maximum depth
+        // still parses. See issue #847.
+        let mut rgce = vec![0x1E, 0x01, 0x00];
+        for _ in 0..MAX_FORMULA_DEPTH {
+            let cce = rgce.len() as u16;
+            let mut token = vec![0x29];
+            token.extend_from_slice(&cce.to_le_bytes());
+            rgce.splice(0..0, token);
+        }
+
+        assert_eq!(parse_formula(&rgce, &[], &[], (0, 0)).unwrap(), "1");
     }
 }

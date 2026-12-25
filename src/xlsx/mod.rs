@@ -312,8 +312,6 @@ pub struct Xlsx<RS> {
     /// Pictures
     #[cfg(feature = "picture")]
     pictures: Option<Vec<Picture>>,
-    /// Merged Regions: Name, Sheet, Merged Dimensions
-    merged_regions: Option<Vec<(String, String, Dimensions)>>,
     /// Reader options
     options: XlsxOptions,
     /// Lookup table from a part path to its zip entry.
@@ -1388,11 +1386,69 @@ impl<RS: Read + Seek> Xlsx<RS> {
         self.is_1904
     }
 
-    /// Get all Pivot Tables in a workbook.
+    /// Get all metadata for all the pivot tables in a workbook.
     ///
-    /// # Note
+    /// Pivot tables in Excel summarize the data of a source range into a
+    /// grouped and aggregated table. Excel stores a copy of the source data
+    /// with the workbook in a "pivot cache".
     ///
-    /// This function is required before working with Pivot Table Data due to reliance on metadata in `PivotTableRef`.
+    /// This method scans the worksheets of the workbook and returns a
+    /// `PivotTables` collection with one entry per pivot table. It must be
+    /// called before reading pivot table data with
+    /// [`Xlsx::pivot_table_data()`] because the entries hold the internal
+    /// metadata required to locate each pivot table's cache.
+    ///
+    /// Note: pivot table names are unique per worksheet, not per workbook, so
+    /// a pivot table is identified by the combination of its worksheet name
+    /// and a pivot table name.
+    ///
+    /// # Errors
+    ///
+    /// - [`XlsxError::Xml`] if the pivot table metadata XML cannot be parsed.
+    /// - [`XlsxError::XmlEof`] if the metadata XML is truncated.
+    /// - [`XlsxError::FileNotFound`] if a referenced pivot table part is
+    ///   missing from the workbook.
+    /// - [`XlsxError::Unexpected`] if the pivot table metadata is structurally
+    ///   inconsistent, such as duplicate or missing pivot cache relationships,
+    ///   or a pivot table without a name.
+    ///
+    /// # Examples
+    ///
+    /// An example of listing the pivot tables in a workbook by worksheet name
+    /// and pivot table name.
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/pivots.xlsx";
+    ///
+    ///     // Open the workbook.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///
+    ///     // Get the pivot table metadata.
+    ///     let pivot_tables = workbook.pivot_tables()?;
+    ///
+    ///     // List the pivot tables by worksheet name and pivot table name.
+    ///     let mut names_and_sheets = pivot_tables.get_pivot_tables_by_name_and_sheet();
+    ///     names_and_sheets.sort();
+    ///
+    ///     for (sheet_name, pivot_table_name) in names_and_sheets {
+    ///         println!("{sheet_name}: {pivot_table_name}");
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// PivotSheet1: PivotTable1
+    /// PivotSheet2: PivotTable2
+    /// PivotSheet3: PivotTable1
+    /// PivotSheet4: PivotTable5
+    /// PivotSheet4: PivotTable6
+    /// ```
     pub fn pivot_tables(&mut self) -> Result<PivotTables, XlsxError>
     where
         RS: Read + Seek,
@@ -1433,18 +1489,43 @@ impl<RS: Read + Seek> Xlsx<RS> {
 
     /// Get an iterator over a pivot table's cached data.
     ///
-    /// Invalid Pivot Table names will return None.
+    /// Excel stores the source data of a pivot table in a "pivot cache"
+    /// within the workbook. This method returns a `PivotCacheIter` iterator
+    /// over the rows of that cache. The first row returned contains the field
+    /// names of the pivot cache and the subsequent rows contain the source
+    /// data as [`Data`] values.
+    ///
+    /// The pivot table is identified by its worksheet name and pivot table
+    /// name together, since pivot table names are only unique per worksheet.
+    /// The [`Xlsx::pivot_tables()`] method must be called first to obtain the
+    /// `PivotTables` metadata collection.
+    ///
+    /// # Parameters
+    ///
+    /// - `pivot_tables`: The `PivotTables` metadata collection returned by
+    ///   [`Xlsx::pivot_tables()`].
+    /// - `sheet_name`: The name of the worksheet containing the pivot table.
+    /// - `pivot_table_name`: The name of the pivot table.
+    ///
+    /// # Errors
+    ///
+    /// - [`XlsxError::PivotTableNotFound`] if no pivot table with the given
+    ///   name exists on the named worksheet.
+    /// - [`XlsxError::FileNotFound`] if the pivot cache parts are missing
+    ///   from the workbook.
+    /// - [`XlsxError::Xml`] if the pivot cache XML cannot be parsed.
     ///
     /// # Examples
     ///
-    /// An example of retrieving pivot data for a Pivot Table named PivotTable1 on sheet PivotSheet1.
+    /// An example of reading the cached source data of a pivot table named
+    /// "PivotTable1" on the worksheet "PivotSheet1". The first row contains
+    /// the field names of the pivot cache.
     ///
     /// ```
-    /// use calamine::{open_workbook, Error, Xlsx};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///
-    ///     let path = "tests/pivots.xlsx";
+    /// # use calamine::{open_workbook, Error, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/pivots_simple.xlsx";
     ///
     ///     // Open the workbook.
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
@@ -1452,15 +1533,25 @@ impl<RS: Read + Seek> Xlsx<RS> {
     ///     // Must retrieve necessary metadata before reading Pivot Table data.
     ///     let pivot_tables = workbook.pivot_tables()?;
     ///
-    ///    // Get the Pivot Table data by referencing the pivot table name and the worksheet it resides.
-    ///     for row in workbook.pivot_table_data(&pivot_tables, "PivotSheet1", "PivotTable1")? {
-    ///             // Do something.
+    ///     // Get the Pivot Table data by referencing the pivot table name and
+    ///     // the worksheet it resides in.
+    ///     for row in workbook
+    ///         .pivot_table_data(&pivot_tables, "PivotSheet1", "PivotTable1")?
+    ///         .take(2)
+    ///     {
+    ///         let row = row?;
+    ///         println!("{row:?}");
     ///     }
-    ///
-    ///     Ok(())
-    /// }
+    /// #     Ok(())
+    /// # }
     /// ```
     ///
+    /// Output:
+    ///
+    /// ```text
+    /// [String("Fruit"), String("Region"), String("Sales")]
+    /// [String("Apple"), String("East"), Int(50)]
+    /// ```
     pub fn pivot_table_data(
         &'_ mut self,
         pivot_tables: &PivotTables,
@@ -1473,41 +1564,6 @@ impl<RS: Read + Seek> Xlsx<RS> {
             Some(pt_ref) => get_pivot_cache_iter(self, pt_ref),
             None => Err(XlsxError::PivotTableNotFound(pivot_table_name.to_string())),
         }
-    }
-
-    // sheets must be added before this is called!!
-    fn read_merged_regions(&mut self) -> Result<(), XlsxError> {
-        let mut regions = Vec::new();
-        for (sheet_name, sheet_path) in &self.sheets {
-            // we need another mutable borrow of self.zip later so we enclose this borrow within braces
-            {
-                let mut xml = match xml_reader(&mut self.zip, sheet_path, &self.zip_path_cache) {
-                    None => continue,
-                    Some(x) => x?,
-                };
-                let mut buf = Vec::new();
-                loop {
-                    buf.clear();
-                    match xml.read_event_into(&mut buf) {
-                        Ok(Event::Start(e)) if e.local_name().as_ref() == "mergeCell" => {
-                            if let Some(val) = e.raw_attr("ref")? {
-                                let dimension = get_dimension(val)?;
-                                regions.push((
-                                    sheet_name.to_string(),
-                                    sheet_path.to_string(),
-                                    dimension,
-                                ));
-                            }
-                        }
-                        Ok(Event::Eof) => break,
-                        Err(e) => return Err(XlsxError::Xml(e)),
-                        _ => (),
-                    }
-                }
-            }
-        }
-        self.merged_regions = Some(regions);
-        Ok(())
     }
 
     #[inline]
@@ -1544,193 +1600,6 @@ impl<RS: Read + Seek> Xlsx<RS> {
         })
     }
 
-    /// Load the merged regions in the workbook.
-    ///
-    /// A merged region in Excel is a range of cells that have been merged to
-    /// act as a single cell. It is often used to create headers or titles that
-    /// span multiple columns or rows.
-    ///
-    /// This method must be called before accessing the merged regions using the
-    /// methods:
-    ///
-    /// - [`Xlsx::merged_regions()`].
-    /// - [`Xlsx::merged_regions_by_sheet()`].
-    ///
-    /// These methods are explained below.
-    ///
-    /// # Errors
-    ///
-    /// - [`XlsxError::Xml`].
-    ///
-    #[doc(hidden)]
-    #[deprecated(
-        since = "0.36.0",
-        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
-    )]
-    pub fn load_merged_regions(&mut self) -> Result<(), XlsxError> {
-        if self.merged_regions.is_none() {
-            self.read_merged_regions()
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Get the merged regions for all the worksheets in a workbook.
-    ///
-    /// The function returns a ref to a vector of tuples containing the sheet
-    /// name, the sheet path, and the [`Dimensions`] of the merged region. The
-    /// middle element of the tuple can generally be ignored.
-    ///
-    /// The [`Xlsx::load_merged_regions()`] method must be called before calling
-    /// this method.
-    ///
-    /// # Examples
-    ///
-    /// An example of getting all the merged regions in an Excel workbook.
-    ///
-    /// ```
-    /// use calamine::{open_workbook, Error, Xlsx};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///     let path = "tests/merged_range.xlsx";
-    ///
-    ///     // Open the workbook.
-    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
-    ///
-    ///     // Load the merged regions in the workbook.
-    ///     workbook.load_merged_regions()?;
-    ///
-    ///     // Get all the merged regions in the workbook.
-    ///     let merged_regions = workbook.merged_regions();
-    ///
-    ///     // Print the sheet name and dimensions of each merged region.
-    ///     for (sheet_name, _, dimensions) in merged_regions {
-    ///         println!("{sheet_name}: {dimensions:?}");
-    ///     }
-    ///
-    ///     Ok(())
-    /// }
-    ///
-    /// ```
-    ///
-    /// Output:
-    ///
-    /// ```text
-    /// Sheet1: Dimensions { start: (0, 7), end: (1, 7) }
-    /// Sheet1: Dimensions { start: (0, 0), end: (1, 0) }
-    /// Sheet1: Dimensions { start: (0, 1), end: (1, 1) }
-    /// Sheet1: Dimensions { start: (0, 2), end: (1, 3) }
-    /// Sheet1: Dimensions { start: (2, 2), end: (2, 3) }
-    /// Sheet1: Dimensions { start: (3, 2), end: (3, 3) }
-    /// Sheet1: Dimensions { start: (0, 4), end: (1, 4) }
-    /// Sheet1: Dimensions { start: (0, 5), end: (1, 5) }
-    /// Sheet1: Dimensions { start: (0, 6), end: (1, 6) }
-    /// Sheet2: Dimensions { start: (0, 0), end: (3, 0) }
-    /// Sheet2: Dimensions { start: (2, 2), end: (3, 3) }
-    /// Sheet2: Dimensions { start: (0, 5), end: (3, 7) }
-    /// Sheet2: Dimensions { start: (0, 1), end: (1, 1) }
-    /// Sheet2: Dimensions { start: (0, 2), end: (1, 3) }
-    /// Sheet2: Dimensions { start: (0, 4), end: (1, 4) }
-    /// ```
-    ///
-    #[doc(hidden)]
-    #[deprecated(
-        since = "0.36.0",
-        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
-    )]
-    pub fn merged_regions(&self) -> &Vec<(String, String, Dimensions)> {
-        self.merged_regions
-            .as_ref()
-            .expect("Merged Regions must be loaded before the are referenced")
-    }
-
-    /// Get the merged regions in a workbook by the sheet name.
-    ///
-    /// The function returns a vector of tuples containing the sheet name, the
-    /// sheet path, and the [`Dimensions`] of the merged region. The first two
-    /// elements of the tuple can generally be ignored.
-    ///
-    /// The [`Xlsx::load_merged_regions()`] method must be called before calling
-    /// this method.
-    ///
-    /// # Parameters
-    ///
-    /// - `sheet_name`: The name of the worksheet to get the merged regions from.
-    ///
-    /// # Examples
-    ///
-    /// An example of getting the merged regions in an Excel workbook, by individual
-    /// worksheet.
-    ///
-    /// ```
-    /// use calamine::{open_workbook, Error, Reader, Xlsx};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///     let path = "tests/merged_range.xlsx";
-    ///
-    ///     // Open the workbook.
-    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
-    ///
-    ///     // Get the names of all the sheets in the workbook.
-    ///     let sheet_names = workbook.sheet_names();
-    ///
-    ///     // Load the merged regions in the workbook.
-    ///     workbook.load_merged_regions()?;
-    ///
-    ///     for sheet_name in &sheet_names {
-    ///         println!("{sheet_name}: ");
-    ///
-    ///         // Get the merged regions in the current sheet.
-    ///         let merged_regions = workbook.merged_regions_by_sheet(sheet_name);
-    ///
-    ///         for (_, _, dimensions) in &merged_regions {
-    ///             // Print the dimensions of each merged region.
-    ///             println!("    {dimensions:?}");
-    ///         }
-    ///     }
-    ///
-    ///     Ok(())
-    /// }
-    ///
-    /// ```
-    ///
-    /// Output:
-    ///
-    ///
-    /// ```text
-    /// Sheet1:
-    ///     Dimensions { start: (0, 7), end: (1, 7) }
-    ///     Dimensions { start: (0, 0), end: (1, 0) }
-    ///     Dimensions { start: (0, 1), end: (1, 1) }
-    ///     Dimensions { start: (0, 2), end: (1, 3) }
-    ///     Dimensions { start: (2, 2), end: (2, 3) }
-    ///     Dimensions { start: (3, 2), end: (3, 3) }
-    ///     Dimensions { start: (0, 4), end: (1, 4) }
-    ///     Dimensions { start: (0, 5), end: (1, 5) }
-    ///     Dimensions { start: (0, 6), end: (1, 6) }
-    /// Sheet2:
-    ///     Dimensions { start: (0, 0), end: (3, 0) }
-    ///     Dimensions { start: (2, 2), end: (3, 3) }
-    ///     Dimensions { start: (0, 5), end: (3, 7) }
-    ///     Dimensions { start: (0, 1), end: (1, 1) }
-    ///     Dimensions { start: (0, 2), end: (1, 3) }
-    ///     Dimensions { start: (0, 4), end: (1, 4) }
-    /// ```
-    ///
-    #[doc(hidden)]
-    #[deprecated(
-        since = "0.36.0",
-        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
-    )]
-    pub fn merged_regions_by_sheet(&self, name: &str) -> Vec<(&String, &String, &Dimensions)> {
-        #[allow(deprecated)]
-        self.merged_regions()
-            .iter()
-            .filter(|s| s.0 == name)
-            .map(|(name, sheet, region)| (name, sheet, region))
-            .collect()
-    }
-
     /// Load the worksheet tables from the XLSX file.
     ///
     /// Tables in Excel are a way of grouping a range of cells into a single
@@ -1758,6 +1627,37 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// - [`XlsxError::XmlEof`].
     /// - [`XlsxError::Xml`].
     ///
+    /// # Examples
+    ///
+    /// An example of loading the worksheet tables in an Excel workbook so that
+    /// they can be worked with. The file in this example contains 4 tables
+    /// spread across 3 worksheets.
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/table-multiple.xlsx";
+    ///
+    ///     // Open the workbook.
+    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
+    ///
+    ///     // Load the tables in the workbook. This must be called before any
+    ///     // of the other table methods.
+    ///     workbook.load_tables()?;
+    ///
+    ///     // Work with the tables, in this case print the table names.
+    ///     println!("{:?}", workbook.table_names());
+    ///
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Output:
+    ///
+    /// ```text
+    /// ["Inventory", "Pricing", "Sales_Bob", "Sales_Alice"]
+    /// ```
     ///
     pub fn load_tables(&mut self) -> Result<(), XlsxError> {
         if self.tables.is_none() {
@@ -2028,198 +1928,6 @@ impl<RS: Read + Seek> Xlsx<RS> {
             columns,
             data: tbl_rng,
         })
-    }
-
-    /// Get the merged cells/regions in a workbook by the sheet name.
-    ///
-    /// Merged cells in Excel are a range of cells that have been merged to act
-    /// as a single cell. It is often used to create headers or titles that span
-    /// multiple columns or rows.
-    ///
-    /// The function returns a vector of [`Dimensions`] of the merged region.
-    /// This is wrapped in a [`Result`] and an [`Option`].
-    ///
-    /// # Parameters
-    ///
-    /// - `sheet_name`: The name of the worksheet to get the merged regions
-    ///   from.
-    ///
-    /// # Errors
-    ///
-    /// - [`XlsxError::Xml`].
-    ///
-    /// # Examples
-    ///
-    /// An example of getting the merged regions/cells in an Excel workbook, by
-    /// individual worksheet.
-    ///
-    /// ```
-    /// use calamine::{open_workbook, Error, Reader, Xlsx};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///     let path = "tests/merged_range.xlsx";
-    ///
-    ///     // Open the workbook.
-    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
-    ///
-    ///     // Get the names of all the sheets in the workbook.
-    ///     let sheet_names = workbook.sheet_names();
-    ///
-    ///     for sheet_name in &sheet_names {
-    ///         println!("{sheet_name}: ");
-    ///
-    ///         // Get the merged cells in the current sheet.
-    ///         let merge_cells = workbook.worksheet_merge_cells(sheet_name);
-    ///
-    ///         if let Some(dimensions) = merge_cells {
-    ///             let dimensions = dimensions?;
-    ///
-    ///             // Print the dimensions of each merged region.
-    ///             for dimension in &dimensions {
-    ///                 println!("    {dimension:?}");
-    ///             }
-    ///         }
-    ///     }
-    ///
-    ///     Ok(())
-    /// }
-    ///
-    /// ```
-    ///
-    /// Output:
-    ///
-    /// ```text
-    /// Sheet1:
-    ///     Dimensions { start: (0, 7), end: (1, 7) }
-    ///     Dimensions { start: (0, 0), end: (1, 0) }
-    ///     Dimensions { start: (0, 1), end: (1, 1) }
-    ///     Dimensions { start: (0, 2), end: (1, 3) }
-    ///     Dimensions { start: (2, 2), end: (2, 3) }
-    ///     Dimensions { start: (3, 2), end: (3, 3) }
-    ///     Dimensions { start: (0, 4), end: (1, 4) }
-    ///     Dimensions { start: (0, 5), end: (1, 5) }
-    ///     Dimensions { start: (0, 6), end: (1, 6) }
-    /// Sheet2:
-    ///     Dimensions { start: (0, 0), end: (3, 0) }
-    ///     Dimensions { start: (2, 2), end: (3, 3) }
-    ///     Dimensions { start: (0, 5), end: (3, 7) }
-    ///     Dimensions { start: (0, 1), end: (1, 1) }
-    ///     Dimensions { start: (0, 2), end: (1, 3) }
-    ///     Dimensions { start: (0, 4), end: (1, 4) }
-    /// ```
-    ///
-    #[doc(hidden)]
-    #[deprecated(since = "0.36.0", note = "use `merge_cells_by_sheet_name()` instead")]
-    pub fn worksheet_merge_cells(
-        &mut self,
-        name: &str,
-    ) -> Option<Result<Vec<Dimensions>, XlsxError>> {
-        let (_, path) = self.sheets.iter().find(|(n, _)| n == name)?;
-        let xml = xml_reader(&mut self.zip, path, &self.zip_path_cache);
-
-        xml.map(|xml| {
-            let mut xml = xml?;
-            let mut merge_cells = Vec::new();
-            let mut buffer = Vec::new();
-
-            loop {
-                buffer.clear();
-
-                match xml.read_event_into(&mut buffer) {
-                    Ok(Event::Start(event)) if event.local_name().as_ref() == "mergeCells" => {
-                        if let Ok(cells) = read_merge_cells(&mut xml) {
-                            merge_cells = cells;
-                        }
-
-                        break;
-                    }
-                    Ok(Event::Eof) => break,
-                    Err(e) => return Err(XlsxError::Xml(e)),
-                    _ => (),
-                }
-            }
-
-            Ok(merge_cells)
-        })
-    }
-
-    /// Get the merged cells/regions in a workbook by the sheet index.
-    ///
-    /// Merged cells in Excel are a range of cells that have been merged to act
-    /// as a single cell. It is often used to create headers or titles that span
-    /// multiple columns or rows.
-    ///
-    /// The function returns a vector of [`Dimensions`] of the merged region.
-    /// This is wrapped in a [`Result`] and an [`Option`].
-    ///
-    /// # Parameters
-    ///
-    /// - `sheet_index`: The zero index of the worksheet to get the merged
-    ///   regions from.
-    ///
-    /// # Errors
-    ///
-    /// - [`XlsxError::Xml`].
-    ///
-    /// # Examples
-    ///
-    /// An example of getting the merged regions/cells in an Excel workbook, by
-    /// worksheet index.
-    ///
-    /// ```
-    /// use calamine::{open_workbook, Error, Xlsx};
-    ///
-    /// fn main() -> Result<(), Error> {
-    ///     let path = "tests/merged_range.xlsx";
-    ///
-    ///     // Open the workbook.
-    ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
-    ///
-    ///     // Get the merged cells in the first worksheet.
-    ///     let merge_cells = workbook.worksheet_merge_cells_at(0);
-    ///
-    ///     if let Some(dimensions) = merge_cells {
-    ///         let dimensions = dimensions?;
-    ///
-    ///         // Print the dimensions of each merged region.
-    ///         for dimension in &dimensions {
-    ///             println!("{dimension:?}");
-    ///         }
-    ///     }
-    ///
-    ///     Ok(())
-    /// }
-    ///
-    /// ```
-    ///
-    /// Output:
-    ///
-    /// ```text
-    /// Dimensions { start: (0, 7), end: (1, 7) }
-    /// Dimensions { start: (0, 0), end: (1, 0) }
-    /// Dimensions { start: (0, 1), end: (1, 1) }
-    /// Dimensions { start: (0, 2), end: (1, 3) }
-    /// Dimensions { start: (2, 2), end: (2, 3) }
-    /// Dimensions { start: (3, 2), end: (3, 3) }
-    /// Dimensions { start: (0, 4), end: (1, 4) }
-    /// Dimensions { start: (0, 5), end: (1, 5) }
-    /// Dimensions { start: (0, 6), end: (1, 6) }
-    /// ```
-    ///
-    #[doc(hidden)]
-    #[deprecated(since = "0.36.0", note = "use `merge_cells_by_sheet_id()` instead")]
-    pub fn worksheet_merge_cells_at(
-        &mut self,
-        sheet_index: usize,
-    ) -> Option<Result<Vec<Dimensions>, XlsxError>> {
-        let name = self
-            .metadata()
-            .sheets
-            .get(sheet_index)
-            .map(|sheet| sheet.name.clone())?;
-
-        #[allow(deprecated)]
-        self.worksheet_merge_cells(&name)
     }
 
     /// Get the merged cells/regions in a worksheet by sheet name.
@@ -2807,7 +2515,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
     /// ```
     /// use calamine::{open_workbook, Reader, Xlsx};
     ///
-    /// # let path = format!("{}/tests/styles.xlsx", env!("CARGO_MANIFEST_DIR"));
+    /// # let path = "tests/styles.xlsx";
     /// let mut workbook: Xlsx<_> = open_workbook(path).unwrap();
     /// let styles = workbook.worksheet_style("Sheet 1").unwrap();
     ///
@@ -2850,7 +2558,6 @@ impl<RS: Read + Seek> Reader<RS> for Xlsx<RS> {
             workbook_properties: None,
             #[cfg(feature = "picture")]
             pictures: None,
-            merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
         };
@@ -5196,7 +4903,6 @@ mod tests {
             workbook_properties: None,
             #[cfg(feature = "picture")]
             pictures: None,
-            merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
         };
@@ -5249,7 +4955,6 @@ mod tests {
             workbook_properties: None,
             #[cfg(feature = "picture")]
             pictures: None,
-            merged_regions: None,
             options: XlsxOptions::default(),
             zip_path_cache,
         };

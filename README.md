@@ -1,6 +1,6 @@
 # calamine
 
-An Excel/OpenDocument Spreadsheets file reader/deserializer, in pure Rust.
+An Excel and OpenDocument Spreadsheet file reader and deserializer, in pure Rust.
 
 [Documentation](https://docs.rs/calamine/)
 
@@ -8,10 +8,11 @@ An Excel/OpenDocument Spreadsheets file reader/deserializer, in pure Rust.
 
 **calamine** is a pure Rust library to read and deserialize any spreadsheet file:
 
-- excel like (`xls`, `xlsx`, `xlsm`, `xlsb`, `xla`, `xlam`)
-- opendocument spreadsheets (`ods`)
+- Excel (`xls`, `xlsx`, `xlsm`, `xlsb`, `xla`, `xlam`)
+- OpenDocument Spreadsheet (`ods`)
 
-As long as your files are *simple enough*, this library should just work.
+See [Unsupported](#unsupported) for the parts of the file formats that aren't
+read.
 
 ## Examples
 
@@ -20,25 +21,28 @@ As long as your files are *simple enough*, this library should just work.
 It is as simple as:
 
 ```rust
-use calamine::{open_workbook, Error, Xlsx, Reader, RangeDeserializerBuilder};
+use calamine::{open_workbook, Error, RangeDeserializerBuilder, Reader, Xlsx};
 
-fn example() -> Result<(), Error> {
-    let path = format!("{}/tests/temperature.xlsx", env!("CARGO_MANIFEST_DIR"));
+fn main() -> Result<(), Error> {
+    let path = "tests/temperature.xlsx";
     let mut workbook: Xlsx<_> = open_workbook(path)?;
     let range = workbook.worksheet_range("Sheet1")?;
 
-
-    let mut iter = RangeDeserializerBuilder::new().from_range(&range)?;
-
-    if let Some(result) = iter.next() {
+    // Deserialize each row below the header row into a tuple.
+    for result in RangeDeserializerBuilder::new().from_range(&range)? {
         let (label, value): (String, f64) = result?;
-        assert_eq!(label, "celsius");
-        assert_eq!(value, 22.2222);
-        Ok(())
-    } else {
-        Err(From::from("expected at least one record but got none"))
+        println!("{label}: {value}");
     }
+
+    Ok(())
 }
+```
+
+Output:
+
+```text
+celsius: 22.2222
+fahrenheit: 72
 ```
 
 Calamine provides helper functions to deal with invalid type values. For
@@ -54,25 +58,25 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct Record {
-    metric: String,
-    #[serde(deserialize_with = "deserialize_as_f64_or_none")]
+    label: String,
+
+    // Empty cells use the default value, None.
+    #[serde(default, deserialize_with = "deserialize_as_f64_or_none")]
     value: Option<f64>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = format!("{}/tests/excel.xlsx", env!("CARGO_MANIFEST_DIR"));
+    let path = "tests/temperature-fallible.xlsx";
     let mut excel: Xlsx<_> = open_workbook(path)?;
 
-    let range = excel
-        .worksheet_range("Sheet1")
-        .map_err(|_| calamine::Error::Msg("Cannot find Sheet1"))?;
+    let range = excel.worksheet_range("Sheet1")?;
 
     let iter_records =
-        RangeDeserializerBuilder::with_headers(&["metric", "value"]).from_range(&range)?;
+        RangeDeserializerBuilder::with_headers(&["label", "value"]).from_range(&range)?;
 
     for result in iter_records {
         let record: Record = result?;
-        println!("metric={:?}, value={:?}", record.metric, record.value);
+        println!("label={:?}, value={:?}", record.label, record.value);
     }
 
     Ok(())
@@ -101,7 +105,7 @@ if let Ok(r) = excel.worksheet_range("Sheet1") {
 
 ### Reader: With header row
 
-```rs
+```rust
 use calamine::{HeaderRow, Reader, Xlsx, open_workbook};
 
 let mut excel: Xlsx<_> = open_workbook("file.xlsx").unwrap();
@@ -142,40 +146,48 @@ while let Some(cell) = reader.next_cell().unwrap() {
 }
 ```
 
-See also the `cell_stream.rs` example.
+See also the [`cell_stream.rs`](https://github.com/tafia/calamine/blob/master/examples/cell_stream.rs) example.
 
 ### Reader: More complex
 
-Let's assume
+This example assumes that:
 
-- the file type (xls, xlsx ...) cannot be known at static time
-- we need to get all data from the workbook
-- we need to parse the vba
-- we need to see the defined names
-- and the formula!
+- The file type (`xls`, `xlsx`, etc.) isn't known at compile time.
+- We need to get all the data from the workbook.
+- We need to read the VBA project.
+- We need to see the defined names.
+- We need to read the formulas.
 
 ```rust
-use calamine::{Reader, open_workbook_auto, Xlsx, DataType};
+use calamine::{open_workbook_auto, Data, Reader};
 
-// opens a new workbook
-let path = ...; // we do not know the file type
+// Open a new workbook.
+let path = ...; // The file type isn't known.
 let mut workbook = open_workbook_auto(path).expect("Cannot open file");
 
-// Read whole worksheet data and provide some statistics
-if let Some(Ok(range)) = workbook.worksheet_range("Sheet1") {
+// Read the whole worksheet and print some statistics.
+if let Ok(range) = workbook.worksheet_range("Sheet1") {
     let total_cells = range.get_size().0 * range.get_size().1;
     let non_empty_cells: usize = range.used_cells().count();
-    println!("Found {} cells in 'Sheet1', including {} non empty cells",
-             total_cells, non_empty_cells);
-    // alternatively, we can manually filter rows
-    assert_eq!(non_empty_cells, range.rows()
-        .flat_map(|r| r.iter().filter(|&c| c != &DataType::Empty)).count());
+    println!(
+        "Found {} cells in 'Sheet1', including {} non empty cells",
+        total_cells, non_empty_cells
+    );
+
+    // Alternatively, we can manually filter rows.
+    assert_eq!(
+        non_empty_cells,
+        range
+            .rows()
+            .flat_map(|r| r.iter().filter(|&c| c != &Data::Empty))
+            .count()
+    );
 }
 
-// Check if the workbook has a vba project
+// Check if the workbook has a vba project.
 if let Ok(Some(vba)) = workbook.vba_project() {
-    let module1 = vba.get_module("Module 1").unwrap();
-    println!("Module 1 code:");
+    let module1 = vba.get_module("Module1").unwrap();
+    println!("Module1 code:");
     println!("{}", module1);
     for r in vba.get_references() {
         if r.is_missing() {
@@ -184,31 +196,39 @@ if let Ok(Some(vba)) = workbook.vba_project() {
     }
 }
 
-// You can also get defined names definition (string representation only)
+// Print the defined names and their formulas, as strings only.
 for name in workbook.defined_names() {
     println!("name: {}, formula: {}", name.0, name.1);
 }
 
-// Now get all formula!
-let sheets = workbook.sheet_names().to_owned();
+// Count the formulas in each worksheet.
+let sheets = workbook.sheet_names();
 for s in sheets {
-    println!("found {} formula in '{}'",
-             workbook
-                .worksheet_formula(&s)
-                .expect("sheet not found")
-                .expect("error while getting formula")
-                .rows().flat_map(|r| r.iter().filter(|f| !f.is_empty()))
-                .count(),
-             s);
+    println!(
+        "found {} formula in '{}'",
+        workbook
+            .worksheet_formula(&s)
+            .expect("error while getting formula")
+            .rows()
+            .flat_map(|r| r.iter().filter(|f| !f.is_empty()))
+            .count(),
+        s
+    );
 }
 ```
 
+### Others
+
+Browse the [examples](https://github.com/tafia/calamine/tree/master/examples)
+directory. The [examples README](https://github.com/tafia/calamine/blob/master/examples/README.md)
+describes each one.
+
 ## Add Calamine to your Rust project
 
-Add the `calamine` dependency to the project's `Cargo.toml` file as follows:
+Add `calamine` to your project with:
 
 ```bash
-$ cargo add calamine
+cargo add calamine
 ```
 
 
@@ -218,7 +238,7 @@ The following is a list of the optional features supported by the `calamine`
 crate. They are all off by default.
 
 - `chrono`: Adds support for Chrono date/time types to the API.
-- `dates`: A deprecated backwards compatible synonym for the `chrono` feature.
+- `dates`: A backwards compatible synonym for the `chrono` feature.
 - `picture`: Adds support for reading raw data for pictures in spreadsheets.
 
 A `calamine` feature can be enabled in your `Cargo.toml` file as follows:
@@ -228,13 +248,9 @@ cargo add calamine -F chrono
 ```
 
 
-### Others
-
-Browse the [examples](https://github.com/tafia/calamine/tree/master/examples) directory.
-
 ## Performance
 
-As `calamine` is readonly, the comparisons will only involve reading an excel `xlsx` file and then iterating over the rows. Along with `calamine`, three other libraries were chosen, from three different languages:
+As `calamine` is read-only, the comparisons will only involve reading an excel `xlsx` file and then iterating over the rows. Along with `calamine`, three other libraries were chosen, from three different languages:
 
 - [`excelize`](https://github.com/qax-os/excelize) written in `go`
 - [`ClosedXML`](https://github.com/ClosedXML/ClosedXML) written in `C#`
@@ -250,17 +266,16 @@ The programs are all structured to follow the same constructs:
 use calamine::{open_workbook, Reader, Xlsx};
 
 fn main() {
-    // Open workbook
+    // Open the workbook.
     let mut excel: Xlsx<_> =
         open_workbook("NYC_311_SR_2010-2020-sample-1M.xlsx").expect("failed to find file");
 
-    // Get worksheet
+    // Get the worksheet.
     let sheet = excel
         .worksheet_range("NYC_311_SR_2010-2020-sample-1M")
-        .unwrap()
         .unwrap();
 
-    // iterate over rows
+    // Iterate over the rows.
     for _row in sheet.rows() {}
 }
 ```
@@ -276,7 +291,7 @@ import (
 )
 
 func main() {
-        // Open workbook
+        // Open the workbook.
         file, err := excelize.OpenFile(`NYC_311_SR_2010-2020-sample-1M.xlsx`)
 
         if err != nil {
@@ -291,14 +306,14 @@ func main() {
                 }
         }()
 
-        // Select worksheet
+        // Select the worksheet.
         rows, err := file.Rows("NYC_311_SR_2010-2020-sample-1M")
         if err != nil {
                 fmt.Println(err)
                 return
         }
 
-        // Iterate over rows
+        // Iterate over the rows.
         for rows.Next() {
         }
 }
@@ -313,14 +328,14 @@ internal class Program
 {
         private static void Main(string[] args)
         {
-                // Open workbook
+                // Open the workbook.
                 using var workbook = new XLWorkbook("NYC_311_SR_2010-2020-sample-1M.xlsx");
 
-                // Get Worksheet
-                // "NYC_311_SR_2010-2020-sample-1M"
+                // Get the worksheet.
+                // This is the "NYC_311_SR_2010-2020-sample-1M" worksheet.
                 var worksheet = workbook.Worksheet(1);
 
-                // Iterate over rows
+                // Iterate over the rows.
                 foreach (var row in worksheet.Rows())
                 {
 
@@ -334,18 +349,18 @@ internal class Program
 ```python
 from openpyxl import load_workbook
 
-# Open workbook
+# Open the workbook.
 wb = load_workbook(
     filename=r'NYC_311_SR_2010-2020-sample-1M.xlsx', read_only=True)
 
-# Get worksheet
+# Get the worksheet.
 ws = wb['NYC_311_SR_2010-2020-sample-1M']
 
-# Iterate over rows
+# Iterate over the rows.
 for row in ws.rows:
     _ = row
 
-# Close the workbook after reading
+# Close the workbook after reading.
 wb.close()
 ```
 
@@ -391,9 +406,9 @@ Going off of that number:
 As stated, the filesize on disk is `186MB`:
 
 - `calamine` => `186MB`
-- `ClosedXML` => `208MB`.
-- `openpyxl` =>  `192MB`.
-- `excelize` => `1.5GB`.
+- `ClosedXML` => `208MB`
+- `openpyxl` => `192MB`
+- `excelize` => `1.5GB`
 
 When asking one of the maintainers of `excelize`, I got this [response](https://github.com/qax-os/excelize/issues/1695#issuecomment-1772239230):
 > To avoid high memory usage for reading large files, this library allows user-specific UnzipXMLSizeLimit options when opening the workbook, to set the memory limit on the unzipping worksheet and shared string table in bytes, worksheet XML will be extracted to the system temporary directory when the file size is over this value, so you can see that data written in reading mode, and you can change the default for that to avoid this behavior.
@@ -414,33 +429,29 @@ As seen in the previous section, `excelize` is writing to disk to save memory. T
 > [!NOTE]
 > `ClosedXML` was reporting a constant `2.5TB` of virtual memory usage, so it was excluded from the chart.
 
-The stepping and falling for `calamine` is from the grows of `Vec`s and the freeing of memory right after, with the memory usage dropping down again. The sudden jump at the end is when the sheet is being read into memory. The others, being garbage collected, have a more linear climb all the way through.
+The stepping and falling for `calamine` is from the growth of `Vec`s and the freeing of memory right after, with the memory usage dropping down again. The sudden jump at the end is when the sheet is being read into memory. The others, being garbage collected, have a more linear climb all the way through.
 
 #### CPU
 
 ![cpu_usage](https://github.com/RoloEdits/calamine/assets/12489689/c3aa55a8-b008-48ee-ba04-c08bd91c1f6f)
 
-Very noisy chart, but `excelize`'s spikes must be from the GC?
+The chart is noisy. The spikes for `excelize` are probably from its garbage collector.
 
 ## Unsupported
 
-Many (most) parts of the specifications are not implemented, the focus has been put on reading cell **values** and **vba** code.
+Many parts of the specifications are not implemented. The focus is on reading
+cell **values** and **formulas**, along with other workbook data such as
+styles, tables, pivot tables, merged cells, hyperlinks, pictures and **vba**
+code.
 
 The main unsupported items are:
 
-- no support for writing excel files, this is a read-only library
-- limited support for reading cell formatting: XLSX cell styles (font, fill,
+- No support for writing Excel files. This is a read-only library.
+- Limited support for reading cell formatting. XLSX cell styles (font, fill,
   borders, alignment and number format) can be read with `worksheet_style()`,
   but there is no formatting support for the other file formats, or for other
-  extra content such as excel parameters, encrypted components etc ...
-- no support for reading VB for opendocuments
-
-## Credits
-
-Thanks to [xlsx-js](https://github.com/SheetJS/js-xlsx) developers!
-This library is by far the simplest open source implementation I could find and helps making sense out of the official documentation.
-
-Thanks also to all the contributors!
+  extra content such as Excel parameters or encrypted components.
+- No support for reading macros in OpenDocument files.
 
 ## License
 
