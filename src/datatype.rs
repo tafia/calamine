@@ -163,7 +163,7 @@ impl DataType for Data {
     fn as_i64(&self) -> Option<i64> {
         match self {
             Data::Int(v) => Some(*v),
-            Data::Float(v) => Some(*v as i64),
+            Data::Float(v) => float_to_i64(*v),
             Data::Bool(v) => Some(*v as i64),
             Data::String(v) => atoi_simd::parse::<i64, true, false>(v.as_bytes()).ok(),
             _ => None,
@@ -178,6 +178,24 @@ impl DataType for Data {
             Data::String(v) => fast_float2::parse(v).ok(),
             _ => None,
         }
+    }
+}
+
+/// Convert a float to an `i64`, or `None` when it has no integer counterpart
+/// in the `i64` range.
+///
+/// The fractional part is truncated toward zero. A value that is NaN,
+/// infinite, or outside the `i64` range gives `None` rather than the saturated
+/// integer the `as` cast produces, so a caller reading a number through this
+/// function never receives an integer the cell did not hold.
+fn float_to_i64(v: f64) -> Option<i64> {
+    let truncated = v.trunc();
+    // The upper bound is exclusive: `i64::MAX as f64` rounds up to 2^63,
+    // which is outside the range.
+    if truncated.is_finite() && truncated >= i64::MIN as f64 && truncated < -(i64::MIN as f64) {
+        Some(truncated as i64)
+    } else {
+        None
     }
 }
 
@@ -475,7 +493,7 @@ impl DataType for DataRef<'_> {
     fn as_i64(&self) -> Option<i64> {
         match self {
             DataRef::Int(v) => Some(*v),
-            DataRef::Float(v) => Some(*v as i64),
+            DataRef::Float(v) => float_to_i64(*v),
             DataRef::Bool(v) => Some(*v as i64),
             DataRef::String(v) => atoi_simd::parse::<i64, true, false>(v.as_bytes()).ok(),
             DataRef::SharedString(v) => atoi_simd::parse::<i64, true, false>(v.as_bytes()).ok(),
@@ -583,6 +601,9 @@ pub trait DataType {
     fn as_string(&self) -> Option<String>;
 
     /// Try converting data type into an int
+    ///
+    /// A float is truncated toward zero. A float that is NaN, infinite, or
+    /// outside the `i64` range gives `None`.
     fn as_i64(&self) -> Option<i64>;
 
     /// Try converting data type into a float
@@ -1673,5 +1694,42 @@ mod tests {
 
             assert_eq!(expected, got, "serial {excel_serial_datetime}");
         }
+    }
+
+    // Test that a float with no integer counterpart in range gives `None`
+    // rather than a saturated integer.
+    #[test]
+    fn test_as_i64_none_for_floats_it_cannot_hold() {
+        assert_eq!(Data::Float(1e30).as_i64(), None);
+        assert_eq!(Data::Float(f64::NAN).as_i64(), None);
+        assert_eq!(Data::Float(f64::INFINITY).as_i64(), None);
+        assert_eq!(Data::Float(f64::NEG_INFINITY).as_i64(), None);
+        assert_eq!(DataRef::Float(1e30).as_i64(), None);
+        assert_eq!(DataRef::Float(f64::NAN).as_i64(), None);
+    }
+
+    // Test the ends of the range. `i64::MIN as f64` is exact and fits.
+    // `i64::MAX as f64` rounds up to 2^63, which does not fit, and the largest
+    // f64 below 2^63 does.
+    #[test]
+    fn test_as_i64_holds_the_boundaries() {
+        assert_eq!(Data::Float(i64::MIN as f64).as_i64(), Some(i64::MIN));
+        assert_eq!(Data::Float(-(i64::MIN as f64)).as_i64(), None);
+        assert_eq!(Data::Float(i64::MAX as f64).as_i64(), None);
+        assert_eq!(
+            Data::Float(9223372036854774784.0).as_i64(),
+            Some(9223372036854774784)
+        );
+    }
+
+    // Test that an in-range fraction is truncated toward zero, so a value
+    // stored just below a whole number still reads as that whole number.
+    #[test]
+    fn test_as_i64_truncates_in_range_fractions() {
+        assert_eq!(Data::Float(27.999999999999996).as_i64(), Some(27));
+        assert_eq!(Data::Float(-2.9).as_i64(), Some(-2));
+        assert_eq!(Data::Float(-0.5).as_i64(), Some(0));
+        assert_eq!(DataRef::Float(27.999999999999996).as_i64(), Some(27));
+        assert_eq!(Data::Int(7).as_i64(), Some(7));
     }
 }
