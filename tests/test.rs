@@ -3783,6 +3783,25 @@ fn test_ods_large_space_count() {
 }
 
 #[test]
+fn test_ods_repeated_string_limit() {
+    // Test that large strings copied across many repeated columns or rows in
+    // an ods file return an error instead of exhausting memory. See issue #847.
+    for file in [
+        "ods_repeated_string_columns.ods",
+        "ods_repeated_string_rows.ods",
+    ] {
+        let path = test_path(file);
+        assert!(
+            matches!(
+                open_workbook::<Ods<_>, _>(&path),
+                Err(calamine::OdsError::StringLimitExceeded { .. })
+            ),
+            "{file}: expected StringLimitExceeded error"
+        );
+    }
+}
+
+#[test]
 fn test_xlsx_no_header() {
     // Test that the header row option on a sheet without a header skips the
     // rows above it.

@@ -43,6 +43,10 @@ const MAX_COLUMNS: u32 = 16_384;
 /// the maximum length of a cell string in Excel.
 const MAX_CELL_SPACES: usize = 32_767;
 
+/// Maximum total number of string bytes that repeated cells and rows can copy
+/// across a workbook.
+const MAX_REPEATED_STRING_BYTES: usize = 64 * 1024 * 1024;
+
 /// Maximum size of the `meta.xml` document properties part.
 const MAX_META_XML_SIZE: u64 = 1024 * 1024;
 
@@ -119,6 +123,15 @@ pub enum OdsError {
         /// Maximum allowed cells.
         max: usize,
     },
+
+    /// Repeated cell strings exceed the maximum total byte size.
+    StringLimitExceeded {
+        /// Number of repeated string bytes requested.
+        requested: usize,
+
+        /// Maximum allowed bytes.
+        max: usize,
+    },
 }
 
 /// Ods reader options
@@ -160,6 +173,12 @@ impl std::fmt::Display for OdsError {
                 write!(
                     f,
                     "Cell limit exceeded ({requested} cells requested, max {max})"
+                )
+            }
+            OdsError::StringLimitExceeded { requested, max } => {
+                write!(
+                    f,
+                    "Repeated string limit exceeded ({requested} bytes requested, max {max})"
                 )
             }
         }
@@ -397,6 +416,7 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
     let mut sheets_metadata = Vec::new();
     let mut styles = HashMap::new();
     let mut style_name: Option<String> = None;
+    let mut repeated_string_bytes = 0usize;
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) if e.name() == QName("style:style") => {
@@ -428,7 +448,7 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
                     .unwrap_or(SheetVisible::Visible);
                 if let Some(v) = e.raw_attr("table:name")? {
                     let name = decode_attr(v)?;
-                    let (range, formulas) = read_table(&mut reader)?;
+                    let (range, formulas) = read_table(&mut reader, &mut repeated_string_bytes)?;
                     sheets_metadata.push(Sheet {
                         name: name.clone(),
                         typ: SheetType::WorkSheet,
@@ -453,7 +473,50 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
     })
 }
 
-fn read_table<RS>(reader: &mut OdsReader<'_, RS>) -> Result<(Range<Data>, Range<String>), OdsError>
+/// Returns the number of heap-allocated string bytes owned by a cell value.
+trait StringBytes {
+    fn string_bytes(&self) -> usize;
+}
+
+impl StringBytes for Data {
+    fn string_bytes(&self) -> usize {
+        match self {
+            Data::String(s)
+            | Data::DateTimeIso(s)
+            | Data::DurationIso(s)
+            | Data::Error(CellErrorType::Other(s)) => s.len(),
+            _ => 0,
+        }
+    }
+}
+
+impl StringBytes for String {
+    fn string_bytes(&self) -> usize {
+        self.len()
+    }
+}
+
+/// Check that adding `added` bytes of repeated cell strings stays within the
+/// workbook limit.
+fn check_repeated_string_bytes(
+    repeated_string_bytes: &mut usize,
+    added: usize,
+) -> Result<(), OdsError> {
+    let requested = repeated_string_bytes.saturating_add(added);
+    if requested > MAX_REPEATED_STRING_BYTES {
+        return Err(OdsError::StringLimitExceeded {
+            requested,
+            max: MAX_REPEATED_STRING_BYTES,
+        });
+    }
+    *repeated_string_bytes = requested;
+    Ok(())
+}
+
+fn read_table<RS>(
+    reader: &mut OdsReader<'_, RS>,
+    repeated_string_bytes: &mut usize,
+) -> Result<(Range<Data>, Range<String>), OdsError>
 where
     RS: Read + Seek,
 {
@@ -490,6 +553,7 @@ where
                     &mut cell_buf,
                     &mut cells,
                     &mut formulas,
+                    repeated_string_bytes,
                 )?;
                 cols.push(cells.len());
                 rows_repeats.push(capped_repeats);
@@ -502,8 +566,8 @@ where
         buf.clear();
     }
     Ok((
-        get_range(cells, &cols, &rows_repeats)?,
-        get_range(formulas, &cols, &rows_repeats)?,
+        get_range(cells, &cols, &rows_repeats, repeated_string_bytes)?,
+        get_range(formulas, &cols, &rows_repeats, repeated_string_bytes)?,
     ))
 }
 
@@ -511,10 +575,11 @@ fn is_empty_row<T: Default + Clone + PartialEq>(row: &[T]) -> bool {
     row.iter().all(|x| x == &T::default())
 }
 
-fn get_range<T: Default + Clone + PartialEq>(
+fn get_range<T: Default + Clone + PartialEq + StringBytes>(
     mut cells: Vec<T>,
     cols: &[usize],
     rows_repeats: &[usize],
+    repeated_string_bytes: &mut usize,
 ) -> Result<Range<T>, OdsError> {
     // find smallest area with non empty Cells
     let mut row_min = None;
@@ -549,7 +614,7 @@ fn get_range<T: Default + Clone + PartialEq>(
 
     // rebuild cells into its smallest non empty area
     let row_width = col_max + 1 - col_min;
-    let cells_len = (row_max + 1 - row_min) * row_width;
+    let cells_len = (row_max + 1 - row_min).saturating_mul(row_width);
     {
         let mut new_cells = Vec::with_capacity(cells_len.min(MAX_CELLS));
         let empty_cells = vec![T::default(); col_max + 1];
@@ -561,7 +626,7 @@ fn get_range<T: Default + Clone + PartialEq>(
             .take(row_max + 1)
             .zip(rows_repeats.iter().skip(row_min).take(row_max + 1))
         {
-            let row = &cells[w[0]..w[1]];
+            let row = &mut cells[w[0]..w[1]];
             let row_repeats = *row_repeats;
 
             if is_empty_row(row) {
@@ -600,19 +665,23 @@ fn get_range<T: Default + Clone + PartialEq>(
                 });
             }
 
-            for _ in 0..row_repeats {
-                match row.len().cmp(&(col_max + 1)) {
-                    std::cmp::Ordering::Less => {
-                        new_cells.extend_from_slice(&row[col_min..]);
-                        new_cells.extend_from_slice(&empty_cells[row.len()..]);
-                    }
-                    std::cmp::Ordering::Equal => {
-                        new_cells.extend_from_slice(&row[col_min..]);
-                    }
-                    std::cmp::Ordering::Greater => {
-                        new_cells.extend_from_slice(&row[col_min..=col_max]);
-                    }
+            let end = row.len().min(col_max + 1);
+            if row_repeats > 1 {
+                // Count string bytes copied into additional repeated rows.
+                let row_bytes = row[col_min..end]
+                    .iter()
+                    .fold(0usize, |acc, cell| acc.saturating_add(cell.string_bytes()));
+                let added_bytes = row_bytes.saturating_mul(row_repeats - 1);
+                check_repeated_string_bytes(repeated_string_bytes, added_bytes)?;
+            }
+
+            if row_repeats > 0 {
+                for _ in 1..row_repeats {
+                    new_cells.extend_from_slice(&row[col_min..end]);
+                    new_cells.extend_from_slice(&empty_cells[end..]);
                 }
+                new_cells.extend(row[col_min..end].iter_mut().map(std::mem::take));
+                new_cells.extend_from_slice(&empty_cells[end..]);
             }
         }
         cells = new_cells;
@@ -632,6 +701,7 @@ fn read_row<RS>(
     cell_buf: &mut Vec<u8>,
     cells: &mut Vec<Data>,
     formulas: &mut Vec<String>,
+    repeated_string_bytes: &mut usize,
 ) -> Result<(), OdsError>
 where
     RS: Read + Seek,
@@ -680,11 +750,21 @@ where
 
                 if value.is_empty() && formula.is_empty() {
                     empty_col_repeats = capped_repeats;
-                } else {
-                    for _ in 0..capped_repeats {
-                        cells.push(value.clone());
-                        formulas.push(formula.clone());
+                } else if capped_repeats > 0 {
+                    if capped_repeats > 1 {
+                        // Count string bytes copied into additional repeated columns.
+                        let cell_bytes =
+                            value.string_bytes().saturating_add(formula.string_bytes());
+                        let added_bytes = cell_bytes.saturating_mul(capped_repeats - 1);
+                        check_repeated_string_bytes(repeated_string_bytes, added_bytes)?;
+
+                        for _ in 1..capped_repeats {
+                            cells.push(value.clone());
+                            formulas.push(formula.clone());
+                        }
                     }
+                    cells.push(value);
+                    formulas.push(formula);
                 }
                 if !is_closed {
                     reader.read_to_end_into(e.name(), cell_buf)?;
@@ -1019,5 +1099,155 @@ fn read_pictures<RS: Read + Seek>(
         Ok(None)
     } else {
         Ok(Some(pics))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        check_repeated_string_bytes, get_range, OdsError, StringBytes, MAX_REPEATED_STRING_BYTES,
+    };
+    use crate::{CellErrorType, Data};
+
+    #[test]
+    fn test_ods_string_bytes() {
+        // Test that StringBytes reports heap string lengths for all string-
+        // holding Data variants and formulas, and zero for scalar values.
+        assert_eq!(Data::String("hello".to_string()).string_bytes(), 5);
+        assert_eq!(
+            Data::DateTimeIso("2026-12-25".to_string()).string_bytes(),
+            10
+        );
+        assert_eq!(Data::DurationIso("PT1H".to_string()).string_bytes(), 4);
+        assert_eq!(
+            Data::Error(CellErrorType::Other("#CUSTOM!".to_string())).string_bytes(),
+            8
+        );
+        assert_eq!(Data::Error(CellErrorType::Div0).string_bytes(), 0);
+        assert_eq!(Data::Float(1.5).string_bytes(), 0);
+        assert_eq!(Data::Int(42).string_bytes(), 0);
+        assert_eq!(Data::Bool(true).string_bytes(), 0);
+        assert_eq!(Data::Empty.string_bytes(), 0);
+        assert_eq!("=SUM(A1:A2)".to_string().string_bytes(), 11);
+    }
+
+    #[test]
+    fn test_ods_repeated_string_bytes_boundary() {
+        // Test that check_repeated_string_bytes allows values up to the limit
+        // and rejects any addition that would exceed it. See issue #847.
+        let mut total = MAX_REPEATED_STRING_BYTES - 10;
+        assert!(check_repeated_string_bytes(&mut total, 10).is_ok());
+        assert_eq!(total, MAX_REPEATED_STRING_BYTES);
+
+        assert!(matches!(
+            check_repeated_string_bytes(&mut total, 1),
+            Err(OdsError::StringLimitExceeded {
+                requested,
+                max,
+            }) if requested == MAX_REPEATED_STRING_BYTES + 1 && max == MAX_REPEATED_STRING_BYTES
+        ));
+
+        // Saturating arithmetic handles usize overflow cleanly.
+        assert!(matches!(
+            check_repeated_string_bytes(&mut total, usize::MAX),
+            Err(OdsError::StringLimitExceeded {
+                requested: usize::MAX,
+                max: MAX_REPEATED_STRING_BYTES,
+            })
+        ));
+    }
+
+    #[test]
+    fn test_ods_get_range_repeated_string_limit() {
+        // Test that get_range enforces the repeated string limit for repeated
+        // cell values and formulas without charging non-repeated rows. See
+        // issue #847.
+        let cells = vec![Data::String("abcde".to_string())];
+        let cols = [0, 1];
+        let mut repeated = MAX_REPEATED_STRING_BYTES - 10;
+
+        // Three repeats add two extra copies (10 bytes), reaching the limit.
+        let range = get_range(cells, &cols, &[3], &mut repeated).unwrap();
+        assert_eq!(repeated, MAX_REPEATED_STRING_BYTES);
+        assert_eq!(range.height(), 3);
+        assert_eq!(range.width(), 1);
+        assert_eq!(
+            range.get_value((2, 0)),
+            Some(&Data::String("abcde".to_string()))
+        );
+
+        // A non-repeated row adds zero repeated bytes and still succeeds.
+        let single = vec![Data::String("non-repeated".to_string())];
+        let range = get_range(single, &cols, &[1], &mut repeated).unwrap();
+        assert_eq!(
+            range.get_value((0, 0)),
+            Some(&Data::String("non-repeated".to_string()))
+        );
+
+        // Repeating a row by one more copy exceeds the limit.
+        let over = vec![Data::String("a".to_string())];
+        assert!(matches!(
+            get_range(over, &cols, &[2], &mut repeated),
+            Err(OdsError::StringLimitExceeded { .. })
+        ));
+
+        // Repeated formulas are subject to the same limit.
+        let formulas = vec!["=A1".to_string()];
+        assert!(matches!(
+            get_range(formulas, &cols, &[2], &mut repeated),
+            Err(OdsError::StringLimitExceeded { .. })
+        ));
+    }
+
+    #[test]
+    fn test_ods_get_range_short_and_long_rows() {
+        // Test that get_range pads rows shorter than col_max and trims rows
+        // wider than col_max for both single and repeated rows.
+        let cells = vec![
+            Data::Empty,
+            Data::String("b1".to_string()),
+            Data::Empty,
+            Data::Empty,
+            Data::String("a2".to_string()),
+            Data::Empty,
+            Data::String("c2".to_string()),
+            Data::String("a3".to_string()),
+        ];
+        let cols = [0, 4, 7, 8];
+        let mut repeated = 0;
+
+        let range = get_range(cells, &cols, &[2, 1, 2], &mut repeated).unwrap();
+        assert_eq!(repeated, 4);
+        assert_eq!(range.start(), Some((0, 0)));
+        assert_eq!(range.end(), Some((4, 2)));
+        assert_eq!(range.get_value((0, 0)), Some(&Data::Empty));
+        assert_eq!(
+            range.get_value((0, 1)),
+            Some(&Data::String("b1".to_string()))
+        );
+        assert_eq!(range.get_value((0, 2)), Some(&Data::Empty));
+        assert_eq!(
+            range.get_value((1, 1)),
+            Some(&Data::String("b1".to_string()))
+        );
+        assert_eq!(
+            range.get_value((2, 0)),
+            Some(&Data::String("a2".to_string()))
+        );
+        assert_eq!(
+            range.get_value((2, 2)),
+            Some(&Data::String("c2".to_string()))
+        );
+        assert_eq!(
+            range.get_value((3, 0)),
+            Some(&Data::String("a3".to_string()))
+        );
+        assert_eq!(range.get_value((3, 1)), Some(&Data::Empty));
+        assert_eq!(range.get_value((3, 2)), Some(&Data::Empty));
+        assert_eq!(
+            range.get_value((4, 0)),
+            Some(&Data::String("a3".to_string()))
+        );
+        assert_eq!(range.get_value((4, 2)), Some(&Data::Empty));
     }
 }
