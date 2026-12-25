@@ -17,6 +17,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Issue #891]: https://github.com/tafia/calamine/issues/891
   [PR #892]: https://github.com/tafia/calamine/pull/892
 
+## [0.41.0] - 2026-12-24
+
+This release continues the hardening of `calamine` against malformed files,
+and fixes several issues with reading formulas and number formats. It also
+removes the merge cell functions that were deprecated in 0.36.0.
+
+### Changed
+
+- **Breaking:** Removed the deprecated merge cell functions
+  `Xls::worksheet_merge_cells()`, `Xls::worksheet_merge_cells_at()`,
+  `Xlsx::load_merged_regions()`, `Xlsx::merged_regions()`,
+  `Xlsx::merged_regions_by_sheet()`, `Xlsx::worksheet_merge_cells()` and
+  `Xlsx::worksheet_merge_cells_at()`. Use `merge_cells_by_sheet_name()` or
+  `merge_cells_by_sheet_id()` instead. [PR #856].
+
+  [PR #856]: https://github.com/tafia/calamine/pull/856
+
+### Added
+
+- Added `Range::into_rows()` to consume a `Range` and iterate over its rows
+  as owned vectors, so that the rows can be returned from a function without
+  cloning the cells. [Issue #173] and [PR #850].
+
+  [Issue #173]: https://github.com/tafia/calamine/issues/173
+  [PR #850]: https://github.com/tafia/calamine/pull/850
+
+- Added API documentation and examples for datetimes, formulas, merged
+  regions, pivot tables and VBA projects. [PR #861].
+
+  [PR #861]: https://github.com/tafia/calamine/pull/861
+
+### Fixed
+
+- Fixed panics, stack overflows and large allocations when reading malformed
+  XLS and XLSB files with truncated records, an invalid shared string table
+  header or deeply nested formulas. These now return an error. [Issue #847],
+  [PR #854], [PR #857] and [PR #867].
+
+  [Issue #847]: https://github.com/tafia/calamine/issues/847
+  [PR #854]: https://github.com/tafia/calamine/pull/854
+  [PR #857]: https://github.com/tafia/calamine/pull/857
+  [PR #867]: https://github.com/tafia/calamine/pull/867
+
+- Fixed a panic when an XLSX pivot cache definition contains an XML error.
+  This now returns an error. [PR #858].
+
+  [PR #858]: https://github.com/tafia/calamine/pull/858
+
+- Fixed XLSX, XLSM and XLSB files failing to open with a "header
+  inconsistency detected" error when a zip local header has a different last
+  modified time than the central directory. Excel reads these files.
+  [Issue #844] and [PR #882].
+
+  [Issue #844]: https://github.com/tafia/calamine/issues/844
+  [PR #882]: https://github.com/tafia/calamine/pull/882
+
+- Fixed XLSX cell values and formulas in a CDATA section being read as empty
+  or truncated. [Issue #877] and [PR #878].
+
+  [Issue #877]: https://github.com/tafia/calamine/issues/877
+  [PR #878]: https://github.com/tafia/calamine/pull/878
+
+- Fixed XLSB files failing to open when the elements in `workbook.bin.rels`
+  have a namespace prefix, such as `ns0:Relationship`. [Issue #862] and
+  [PR #865].
+
+  [Issue #862]: https://github.com/tafia/calamine/issues/862
+  [PR #865]: https://github.com/tafia/calamine/pull/865
+
+- Fixed XLSB formulas that use `CHOOSE()` failing to read unless they had
+  exactly three choices. [PR #859].
+
+  [PR #859]: https://github.com/tafia/calamine/pull/859
+
+- Fixed XLS formulas with a reference subexpression, such as the
+  intersection `A1:C3 B1:B3` or the union in `SUM((A1,B2))`, being returned
+  as "Unrecognised formula" by `worksheet_formula()`. [PR #872].
+
+  [PR #872]: https://github.com/tafia/calamine/pull/872
+
+- Fixed a double quote in a string literal in an XLS or XLSB formula not
+  being doubled in the text returned by `worksheet_formula()`. A literal such
+  as `a"b` is now returned as `"a""b"` instead of `"a"b"`. [PR #871].
+
+  [PR #871]: https://github.com/tafia/calamine/pull/871
+
+- Fixed number formats in BIFF5 and earlier XLS files losing their first
+  character. A `GENERAL` format became `ENERAL` and was detected as a date
+  format, so plain numbers were returned as dates. [Issue #870] and
+  [PR #873].
+
+  [Issue #870]: https://github.com/tafia/calamine/issues/870
+  [PR #873]: https://github.com/tafia/calamine/pull/873
+
+- Fixed cells with the built-in currency formats 5 to 8 having the format
+  code "General" when the file doesn't define them, as files written by
+  XlsxWriter and openpyxl do. [PR #874].
+
+  [PR #874]: https://github.com/tafia/calamine/pull/874
+
+- Fixed `as_duration()` returning `None` for an ODS duration of 24 hours or
+  more. [PR #868].
+
+  [PR #868]: https://github.com/tafia/calamine/pull/868
+
+- Fixed the "Reader: More complex" and benchmark examples in the README,
+  which used the old API and didn't compile. [PR #869].
+
+  [PR #869]: https://github.com/tafia/calamine/pull/869
+
+
 ## [0.40.0] - 2026-12-07
 
 This release continues the hardening of `calamine` against malformed files,
