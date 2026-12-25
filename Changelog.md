@@ -12,9 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `DataType::as_i64` returns `None` for a float that is NaN, infinite or
   outside the `i64` range, instead of a saturated integer. In-range fractions
-  are truncated toward zero, as before. [Issue #891].
+  are truncated toward zero, as before. [Issue #891] and [PR #892].
 
   [Issue #891]: https://github.com/tafia/calamine/issues/891
+  [PR #892]: https://github.com/tafia/calamine/pull/892
 
 ## [0.40.0] - 2026-12-07
 
