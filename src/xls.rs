@@ -3,7 +3,7 @@
 // Copyright 2016-2026, Johann Tuffe.
 
 use std::cmp::min;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Write};
 use std::io::{Read, Seek};
 
@@ -576,6 +576,9 @@ impl<RS: Read + Seek> Reader<RS> for Xls<RS> {
     }
 }
 
+/// The zero-based `(row, col)` of a cell.
+type CellPos = (u32, u32);
+
 #[derive(Debug, Clone, Copy)]
 struct Xti {
     _isup_book: u16,
@@ -734,7 +737,10 @@ impl<RS: Read + Seek> Xls<RS> {
             let mut substream_depth = 0usize;
             // Shared and array formulas, and the cells awaiting them.
             let mut shared_formulas: Vec<(Dimensions, Vec<u8>)> = Vec::new();
-            let mut shared_formula_cells: Vec<(usize, (u32, u32))> = Vec::new();
+            let mut shared_formula_cells: Vec<(usize, CellPos, Option<CellPos>)> = Vec::new();
+            // The index of each shared formula by the cell it follows, which is
+            // the cell that the PtgExp tokens refer to.
+            let mut shared_formula_index_by_cell: HashMap<CellPos, usize> = HashMap::new();
             for record in records {
                 let r = record?;
                 if substream_depth > 0 {
@@ -799,7 +805,11 @@ impl<RS: Read + Seek> Xls<RS> {
                             // follows the first cell of the range. Add an empty
                             // placeholder and fill it in after all the records
                             // are read.
-                            shared_formula_cells.push((formulas.len(), fmla_pos));
+                            shared_formula_cells.push((
+                                formulas.len(),
+                                fmla_pos,
+                                ptg_exp_cell(&r.data[20..]),
+                            ));
                             formulas.push(Cell::new(fmla_pos, String::new()));
                         } else {
                             let fmla = parse_formula(
@@ -821,17 +831,16 @@ impl<RS: Read + Seek> Xls<RS> {
                             formulas.push(Cell::new(fmla_pos, fmla));
                         }
                     }
-                    0x04BC => {
-                        // ShrFmla.
-                        // The record is refU(6) unused(1) cUse(1), followed by
+                    0x04BC | 0x0221 => {
+                        // ShrFmla or Array.
+                        // A ShrFmla record is refU(6) unused(1) cUse(1) and an
+                        // Array record is refU(6) flags(2) chn(4), followed by
                         // the formula.
-                        shared_formulas.extend(parse_shared_formula(r.data, 8));
-                    }
-                    0x0221 => {
-                        // Array.
-                        // The record is refU(6) flags(2) chn(4), followed by
-                        // the formula.
-                        shared_formulas.extend(parse_shared_formula(r.data, 12));
+                        let offset = if r.typ == 0x04BC { 8 } else { 12 };
+                        if let Some(shared_formula) = parse_shared_formula(r.data, offset) {
+                            shared_formula_index_by_cell.insert(fmla_pos, shared_formulas.len());
+                            shared_formulas.push(shared_formula);
+                        }
                     }
                     _ => (),
                 }
@@ -841,10 +850,16 @@ impl<RS: Read + Seek> Xls<RS> {
             // cell in that range carries only a PtgExp back-reference. Decode
             // the shared formula separately for every cell, anchored at that
             // cell's own position, so each row gets its own references.
+            //
+            // The ranges can overlap, so the shared formula is the one that the
+            // PtgExp refers to. The range is only used if there isn't one.
             let shared_formula_index =
                 SharedFormulaIndex::new(shared_formulas.iter().map(|(range, _)| range));
-            for (index, pos) in shared_formula_cells {
-                let Some(shared_index) = shared_formula_index.find(pos) else {
+            for (index, pos, exp) in shared_formula_cells {
+                let Some(shared_index) = exp
+                    .and_then(|cell| shared_formula_index_by_cell.get(&cell).copied())
+                    .or_else(|| shared_formula_index.find(pos))
+                else {
                     continue;
                 };
                 match parse_formula(
@@ -1792,6 +1807,18 @@ fn is_shared_formula_cell(rgce: &[u8]) -> bool {
     }
     let cce = read_u16(rgce) as usize;
     cce > 0 && rgce.len() >= 2 + cce && rgce[2] == 0x01
+}
+
+/// Get the zero-based `(row, col)` of the cell that a `PtgExp` refers to.
+///
+/// `rgce` is a cell-parsed formula that starts with a `PtgExp`. The cell is the
+/// one whose formula the `ShrFmla` or `Array` record follows.
+fn ptg_exp_cell(rgce: &[u8]) -> Option<CellPos> {
+    let operand = rgce.get(3..7)?;
+    Some((
+        u32::from(read_u16(operand)),
+        u32::from(read_u16(&operand[2..])),
+    ))
 }
 
 /// Formula parsing
