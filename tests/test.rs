@@ -4402,6 +4402,20 @@ fn test_xls_biff5_formula_ptg_ref() {
 }
 
 #[test]
+fn test_xls_shared_formula_overlapping_ranges() {
+    // Test that a shared formula is found from the cell that its PtgExp refers
+    // to. The range of the formula in B3 is B3:B6, which is inside the range of
+    // the formula in B1, B1:B8, but B4 belongs to the formula in B1.
+    let mut excel: Xls<_> = wb("shared_formula_overlapping_ranges.xls");
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    let formulas = formulas.rows().map(|row| &*row[0]).collect::<Vec<_>>();
+    assert_eq!(
+        formulas,
+        ["A1*2", "A2*2", "A3*3", "A4*2", "A5*3", "A6*3", "A7*2", "A8*2"]
+    );
+}
+
+#[test]
 fn test_xls_defined_name_with_array_constant() {
     // Test that a defined name formula is read from after the name and not from
     // the end of the record, where the values of an array constant follow it.
