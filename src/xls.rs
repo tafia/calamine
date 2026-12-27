@@ -774,7 +774,9 @@ impl<RS: Read + Seek> Xls<RS> {
                     0x00BD => parse_mul_rk(r.data, &mut cells, &self.formats, self.is_1904)?, // 189: MulRk
                     0x00E5 => parse_merge_cells(r.data, &mut merge_cells)?, // 229: Merge Cells
                     0x000A => break,                                        // 10: EOF,
-                    0x0006 => {
+                    // Some writers use the BIFF3 (0x0206) or BIFF4 (0x0406) number
+                    // of the record, with the BIFF8 layout.
+                    0x0006 | 0x0206 | 0x0406 => {
                         // 6: Formula
                         if r.data.len() < 20 {
                             return Err(XlsError::Len {

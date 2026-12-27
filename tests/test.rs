@@ -725,6 +725,38 @@ fn test_xlsx_formula() {
 }
 
 #[test]
+fn test_xls_formula_biff3_and_biff4_records() {
+    // Test that formulas in records with the BIFF3 (0x0206) and BIFF4 (0x0406)
+    // record numbers are read, and that a string result stays in its own cell.
+    for file in ["formula_biff3_records.xls", "formula_biff4_records.xls"] {
+        let mut excel: Xls<_> = wb(file);
+        let range = excel.worksheet_range("Sheet1").unwrap();
+        range_eq!(
+            range,
+            [
+                [Int(2), Float(4.)],
+                [Int(3), String("2x3".to_string())],
+                [Empty, Bool(false)],
+                [
+                    Empty,
+                    DateTime(ExcelDateTime::new(
+                        46056.0,
+                        ExcelDateTimeType::DateTime,
+                        false
+                    ))
+                ],
+            ]
+        );
+
+        let formulas = excel.worksheet_formula("Sheet1").unwrap();
+        range_eq!(
+            formulas,
+            [["A1*2"], ["A1&\"x\"&A2"], ["A1>A2"], ["DATE(2026,A1,A2)"]]
+        );
+    }
+}
+
+#[test]
 fn test_xlsb_formula_reference_operators() {
     // Test that xlsb formulas that use the intersection and union reference
     // operators are read.
