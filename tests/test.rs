@@ -2389,6 +2389,32 @@ fn test_xls_formula_sheet_references() {
 }
 
 #[test]
+fn test_xls_formula_external_sheets() {
+    // Test that a reference to a sheet of another workbook isn't read as the
+    // sheet of this workbook with the same index.
+    let mut excel: Xls<_> = wb("formula_external_sheets.xls");
+    let formulas = excel.worksheet_formula("Report").unwrap();
+    let formulas = formulas.rows().map(|row| &*row[0]).collect::<Vec<_>>();
+    assert_eq!(
+        formulas,
+        [
+            "Data!A1",
+            "'[1]Q1'!A1",
+            "'[1]Q2 2024'!$A$1",
+            "SUM('[1]Q2 2024'!$A$1:$A$3)",
+            // The add-in between the two workbooks isn't numbered.
+            "[2]USD!A1+'[1]Q1'!B2",
+            // A deleted sheet.
+            "#REF!A1",
+        ]
+    );
+    assert_eq!(
+        excel.defined_names(),
+        [("Prices".to_string(), "'[1]Q2 2024'!$A$1:$A$3".to_string())]
+    );
+}
+
+#[test]
 fn test_xls_formula_references() {
     // Test that relative, absolute and mixed cell and area references, on the
     // same sheet and on another sheet, are read from xls formulas.
