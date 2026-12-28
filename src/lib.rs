@@ -1425,7 +1425,7 @@ impl<T: CellType> Range<T> {
         ) {
             (false, false) => (), // regular case, position within bounds
             (true, false) => {
-                let len = (absolute_position.0 - self.end.0 + 1) as usize * self.width();
+                let len = (absolute_position.0 - self.end.0) as usize * self.width();
                 self.inner.extend_from_slice(&vec![T::default(); len]);
                 self.end.0 = absolute_position.0;
             }
