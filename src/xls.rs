@@ -736,7 +736,7 @@ impl<RS: Read + Seek> Xls<RS> {
             let mut shared_formulas: Vec<(Dimensions, Vec<u8>)> = Vec::new();
             let mut shared_formula_cells: Vec<(usize, (u32, u32))> = Vec::new();
             for record in records {
-                let r = record?;
+                let mut r = record?;
                 if substream_depth > 0 {
                     match r.typ {
                         0x0809 => substream_depth += 1,
@@ -766,7 +766,7 @@ impl<RS: Read + Seek> Xls<RS> {
                     0x0205 => cells.push(parse_bool_err(r.data)?),               // 517: BoolErr
                     0x0207 => {
                         // 519 String (formula value)
-                        let val = Data::String(parse_string(r.data, &encoding, biff)?);
+                        let val = Data::String(parse_formula_string(&mut r, &encoding, biff)?);
                         cells.push(Cell::new(fmla_pos, val));
                     }
                     0x027E => cells.push(parse_rk(r.data, &self.formats, self.is_1904)?), // 638: Rk
@@ -1256,6 +1256,23 @@ fn parse_string(r: &[u8], encoding: &XlsEncoding, biff: Biff) -> Result<String, 
     let mut s = String::with_capacity(cch);
     encoding.decode_to(&r[expected..], cch, &mut s, high_byte);
     Ok(s)
+}
+
+/// Parse a `String` record, the text result of a formula. In BIFF8, text that is
+/// too long for the record continues in the `Continue` records after it.
+fn parse_formula_string(
+    r: &mut Record<'_>,
+    encoding: &XlsEncoding,
+    biff: Biff,
+) -> Result<String, XlsError> {
+    if r.cont.is_empty() || !matches!(biff, Biff::Biff8) {
+        return parse_string(r.data, encoding, biff);
+    }
+    r.need_len(3, "String")?;
+    let cch = usize::from(read_u16(r.data));
+    let high_byte = r.data[2] & 0x1 != 0;
+    r.data = &r.data[3..];
+    read_dbcs(encoding, cch, r, high_byte)
 }
 
 fn parse_label(r: &[u8], encoding: &XlsEncoding, biff: Biff) -> Result<Cell<Data>, XlsError> {
