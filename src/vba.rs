@@ -118,22 +118,22 @@ impl VbaProject {
     /// Create a new `VbaProject` from a compound file.
     ///
     /// The reader can be a `vbaProject.bin` part from an xlsm/xlsb file or a
-    /// full xls file. The project is found at `VBA/dir` or
+    /// full xls file, given as any type `RS` that implements the [`Read`]
+    /// and [`Seek`] traits. The project is found at `VBA/dir` or
     /// `_VBA_PROJECT_CUR/VBA/dir` respectively.
     ///
-    /// Most users do not need to call this dierctly, the `vba_project()`
-    /// method of the file readers extract the VBA project from a workbook.
+    /// Most users do not need to call this directly. The `vba_project()`
+    /// method of the file readers extracts the VBA project from a workbook.
     ///
     /// # Parameters
     ///
     /// - `r`: The reader with the compound file data.
-    /// - `RS`: Any type that implements [`Read`] and [`Seek`] traits.
     ///
     /// # Errors
     ///
     /// - [`VbaError::Cfb`] if the data is not a valid compound file or does
     ///   not contain a VBA project.
-    /// - [`VbaError::Io`] if reading from `r` fails
+    /// - [`VbaError::Io`] if reading from `r` fails.
     ///
     /// # Examples
     ///
@@ -148,7 +148,7 @@ impl VbaProject {
     ///     let mut file = File::open(path)?;
     ///     let vba = VbaProject::new(&mut file)?;
     ///
-    ///     // List the modules in contains.
+    ///     // List the modules it contains.
     ///     println!("modules: {:?}", vba.get_module_names());
     /// #     assert_eq!(
     /// #         vba.get_module_names(),
@@ -227,9 +227,9 @@ impl VbaProject {
 
     /// Reads module content and tries to convert to utf8
     ///
-    /// While it works most of the time, the modules are MBCS encoding and the
+    /// While it works most of the time, the modules are MBCS encoded and the
     /// conversion may fail. If this is the case you should revert to
-    /// `read_module_raw` as there is no built in decoding provided in
+    /// [`get_module_raw()`](Self::get_module_raw) as there is no built in decoding provided in
     /// this crate.
     ///
     /// # Parameters

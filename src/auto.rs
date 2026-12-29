@@ -53,7 +53,7 @@ impl<RS: std::io::Read + std::io::Seek> Sheets<RS> {
 
 /// Opens a workbook and define the file type at runtime.
 ///
-/// Whenever possible use the statically known `open_workbook` function instead
+/// Whenever possible use the statically known `open_workbook` function instead.
 ///
 /// The file format is derived from the file extension: `xls` and `xla` open
 /// as [`Xls`], `xlsx`, `xlsm`, and `xlam` open as [`Xlsx`], `xlsb` opens as
@@ -63,7 +63,7 @@ impl<RS: std::io::Read + std::io::Seek> Sheets<RS> {
 ///
 /// # Parameters
 ///
-/// --`path`: Path to the workbook file.
+/// - `path`: Path to the workbook file.
 ///
 /// # Errors
 ///
@@ -129,13 +129,14 @@ where
 /// Opens a workbook from the given bytes.
 ///
 /// Whenever possible use the statically known `open_workbook_from_rs` function
-/// instead
+/// instead.
 ///
 /// The file format cannot be inferred from a file extension here, so each
 /// supported format is tried in turn until one succeeds or an error is
 /// returned.
 ///
 /// # Parameters
+///
 /// - `data`: A reader over the workbook bytes
 ///
 /// # Errors

@@ -255,8 +255,8 @@ impl<RS: Read + Seek> Xls<RS> {
     ///
     /// # Parameters
     ///
-    /// - `reader`: The reader with the XLS data. `RS` can be any type that
-    ///   implements the [`Read`](std::io::Read) and [`Seek`](std::io::Seek)
+    /// - `reader`: The reader with the xls data. `RS` can be any type that
+    ///   implements the [`Read`] and [`Seek`]
     ///   traits, such as a [`File`](std::fs::File) or a
     ///   [`Cursor`](std::io::Cursor) of bytes.
     /// - `options`: An [`XlsOptions`] struct with the parsing options.

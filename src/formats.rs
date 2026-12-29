@@ -11,9 +11,9 @@ pub enum CellFormat {
     TimeDelta,
 }
 
-/// Check whether an Excel custom number format is is datetime
+/// Check whether an Excel custom number format is a datetime format.
 ///
-/// Scans the format string's token and classifies it as a date/time format,
+/// Scans the format string's tokens and classifies it as a date/time format,
 /// an elapsed-time (duration) format, or any other format.
 ///
 /// # Parameters
@@ -102,7 +102,7 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
 ///
 /// # Parameters
 ///
-/// - `id`: The built-i number format id, as its decimal string form,
+/// - `id`: The built-in number format id, as its decimal string form,
 ///   for example `"14"`.
 pub fn builtin_format_by_id(id: &str) -> CellFormat {
     match id {
@@ -204,7 +204,7 @@ pub fn builtin_format_by_code(code: u16) -> CellFormat {
 }
 
 /// Convert an `i64` cell value to a date/time [`DataRef`] if the cell format
-/// is a date or time format; otherwise return it as [`DataRef::Int`].
+/// is a date or time format. Otherwise returns it as [`DataRef::Int`].
 ///
 /// # Parameters
 ///
@@ -227,8 +227,8 @@ pub fn format_excel_i64_ref(
     }
 }
 
-/// Convert an `f64` cell value to a date/time [`DataRef`] if the cell format
-/// is  date or time format; otherwise return it as [`DataRef::Float`].
+/// Convert an `i64` cell value to a date/time [`DataRef`] if the cell format
+/// is a date or time format. Otherwise return it as [`DataRef::Int`].
 ///
 /// # Parameters
 ///
@@ -242,7 +242,7 @@ pub fn format_excel_i64(value: i64, format: Option<&CellFormat>, is_1904: bool) 
 }
 
 /// Convert an `f64` cell value to a date/time [`DataRef`] if the cell format
-/// is a date or time format; otherwise return it as [`DataRef::Float`].
+/// is a date or time format. Otherwise return it as [`DataRef::Float`].
 ///
 /// # Parameters
 ///
@@ -273,7 +273,7 @@ pub fn format_excel_f64_ref(
 }
 
 /// Convert an `f64` cell value to a date/time [`Data`] if the cell format is
-/// a date or time format; otherwise return it as [`Data::Float`].
+/// a date or time format. Otherwise return it as [`Data::Float`].
 ///
 /// # Parameters
 ///

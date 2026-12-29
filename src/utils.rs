@@ -31,7 +31,7 @@ macro_rules! from_err {
 ///
 /// # Parameters
 ///
-/// - `s`: byte slice to read from; only the first 4 bytes are used.
+/// - `s`: Byte slice to read from. Only the first 4 bytes are used.
 ///
 /// # Panics
 ///
@@ -42,11 +42,11 @@ pub fn read_u32(s: &[u8]) -> u32 {
     u32::from_le_bytes(s[..4].try_into().unwrap())
 }
 
-/// Reads a little-endian `i32` from the start of a byte slice.
+/// Read a little-endian `i32` from the start of a byte slice.
 ///
 /// # Parameters
 ///
-/// - `s`: Byte slice to read from; only the first 4 bytes are used.
+/// - `s`: Byte slice to read from. Only the first 4 bytes are used.
 ///
 /// # Panics
 ///
@@ -57,7 +57,7 @@ pub fn read_i32(s: &[u8]) -> i32 {
     i32::from_le_bytes(s[..4].try_into().unwrap())
 }
 
-/// Reads a little-endian `u16` from the start of a byte slice.
+/// Read a little-endian `u16` from the start of a byte slice.
 ///
 /// # Parameters
 ///
@@ -72,11 +72,11 @@ pub fn read_u16(s: &[u8]) -> u16 {
     u16::from_le_bytes(s[..2].try_into().unwrap())
 }
 
-/// Read a little-endian `i16` from the stat of a byte slice.
+/// Read a little-endian `i16` from the start of a byte slice.
 ///
 /// # Parameters
 ///
-/// - `s`: Byte slice to read from; only the first 2 bytes are used.
+/// - `s`: Byte slice to read from. Only the first 2 bytes are used.
 ///
 /// # Panics
 ///
@@ -91,7 +91,7 @@ pub fn read_i16(s: &[u8]) -> i16 {
 ///
 /// # Parameters
 ///
-/// - `s`: Byte slice to read from; only the first 4 bytes are used.
+/// - `s`: Byte slice to read from. Only the first 4 bytes are used.
 ///
 /// # Panics
 ///
@@ -107,7 +107,7 @@ pub fn read_usize(s: &[u8]) -> usize {
 ///
 /// # Parameters
 ///
-/// - `s`: Byte slice to read from; only the first 8 bytes are used.
+/// - `s`: Byte slice to read from. Only the first 8 bytes are used.
 ///
 /// # Panics
 ///

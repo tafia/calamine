@@ -168,12 +168,14 @@ impl<'h, H: AsRef<str> + Clone + 'h> RangeDeserializerBuilder<'h, H> {
     /// Build a `RangeDeserializer` from this configuration and keep only
     /// selected headers.
     ///
+    /// The header names can be given as any string-like type `H`, such as
+    /// `&str` or `String`.
+    ///
     /// # Parameters
     ///
     /// - `headers`: The header names to keep, in deserialization order. Each
     ///   name must match a value in the header row of the range, otherwise
     ///   deserialization fails with [`DeError::HeaderNotFound`].
-    /// - `H`: Any string like type, such as `&str` or `String`.
     ///
     /// # Example
     ///
@@ -186,7 +188,7 @@ impl<'h, H: AsRef<str> + Clone + 'h> RangeDeserializerBuilder<'h, H> {
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
     ///     let range = workbook.worksheet_range("Sheet1")?;
     ///
-    ///     // Dersialize only the selected headers, in the given order:
+    ///     // Deserialize only the selected headers, in the given order:
     ///     // here (value, label) instead of the sheet's (label, value).
     ///     let rows = RangeDeserializerBuilder::with_headers(&["value", "label"])
     ///         .from_range::<_, (f64, String)>(&range)?
@@ -215,19 +217,19 @@ impl<'h, H: AsRef<str> + Clone + 'h> RangeDeserializerBuilder<'h, H> {
 
     /// Build a `RangeDeserializer` from this configuration.
     ///
+    /// The range can hold any cell type `T` implementing
+    /// [`ToCellDeserializer`], usually [`Data`] or [`DataRef`](crate::DataRef).
+    /// each row is deserialized into `D`, for example a struct deriving
+    /// [`serde::Deserialize`] or a tuple of primitives.
+    ///
     /// # Parameters
     ///
     /// - `range`: The [`Range`] of cells to deserialize.
-    /// - `T`: The cell type of the range, usually [`Data`] or
-    ///   [`DataRef`](crate::DataRef). Any type implementing
-    ///   [`ToCellDeserializer`] can be used.
-    /// - `D`: The type of each row deserializes into, for example a struct
-    ///   deriving [`serde::Deserialize`] or a tuple of primitives.
     ///
     /// # Errors
     ///
     /// Returns a [`DeError`] if the header row cannot be deserialized, or if
-    /// a header request with
+    /// a header requested with
     /// [`with_headers()`](RangeDeserializerBuilder::with_headers) is missing
     /// from the range.
     ///
@@ -242,18 +244,18 @@ impl<'h, H: AsRef<str> + Clone + 'h> RangeDeserializerBuilder<'h, H> {
     ///     let mut workbook: Xlsx<_> = open_workbook(path)?;
     ///     let range = workbook.worksheet_range("Sheet1")?;
     ///
-    ///     // Dersialize only the selected headers, in the given order:
-    ///     // here (value, label) instead of the sheet's (label, value).
-    ///     let rows = RangeDeserializerBuilder::with_headers(&["value", "label"])
-    ///         .from_range::<_, (f64, String)>(&range)?
-    ///         .collect::<Result<Vec<_>, _>>()?;
-    ///
-    ///     for (value, label) in &rows {
+    ///     // The first row is read as headers.
+    ///     let mut iter = RangeDeserializerBuilder::new().from_range(&range)?;
+    ///     
+    ///     // Read the first data row.
+    ///     if let Some(result) = iter.next() {
+    ///         let (label, value): (String, f64) = result?;
     ///         println!("{label}: {value}");
+    /// #         assert_eq!(label, "celsius");
+    /// #         assert_eq!(value, 22.2222);
     ///     }
-    /// #     assert_eq!(rows.len(), 2);
-    /// #     assert_eq!(rows[0], (22.2222, "celsius".to_string()));
-    /// #     Ok(())
+    /// #
+    /// # Ok(())
     /// # }
     /// ```
     ///
@@ -261,7 +263,6 @@ impl<'h, H: AsRef<str> + Clone + 'h> RangeDeserializerBuilder<'h, H> {
     ///
     /// ```text
     /// celsius: 22.2222
-    /// fahrenheit: 72
     /// ```
     ///
     pub fn from_range<'cell, T, D>(

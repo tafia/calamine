@@ -231,12 +231,12 @@ impl XlsEncoding {
     ///
     /// The number of bytes a character takes depends on the encoding and the
     /// `high_byte` flag, so the count of characters decoded and the count of
-    /// bytes consumes are both returned. Fewer than `len` characters are
+    /// bytes consumed are both returned. Fewer than `len` characters are
     /// decoded when the stream is too short.
     ///
     /// # Parameters
     ///
-    /// - `stream`: the bytes to decode, starting at the first character.
+    /// - `stream`: The bytes to decode, starting at the first character.
     /// - `len`: The number of characters to decode. For an encoding that
     ///   consumes its bytes as they are (see `high_byte`), this is a
     ///   byte count.
@@ -249,8 +249,8 @@ impl XlsEncoding {
     ///       treated as `Some(false)`, and any other encoding consumes the
     ///       bytes as they are, without inserted high bytes.
     ///
-    /// Returns `(character, bytes)`: the number of characters counted toward
-    /// `len` and the number of bytes consumed from `stream`.
+    /// Returns the number of characters decoded and the number of bytes
+    /// consumed.
     ///
     pub fn decode_to(
         &self,
@@ -286,11 +286,11 @@ impl XlsEncoding {
 
     /// Decode a whole byte stream with this encoding.
     ///
-    /// Malformed byte sequences are replaced with U+FFFD
+    /// Malformed byte sequences are replaced with U+FFFD.
     ///
     /// # Parameters
     ///
-    /// - 'stream': The bytes to decode.
+    /// - `stream``: The bytes to decode.
     ///
     pub fn decode_all(&self, stream: &[u8]) -> String {
         self.encoding.decode(stream).0.into_owned()

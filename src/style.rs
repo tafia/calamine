@@ -49,7 +49,7 @@ impl Color {
     ///     // A fully opaque red.
     ///     let red = Color::new(255, 255, 0, 0);
     ///
-    ///     // Print show #RRGGBB; to_argb() includes the alpha byte.
+    ///     // Print shows #RRGGBB; to_argb() includes the alpha byte.
     ///     println!("{red} = {:#010X}", red.to_argb());
     /// #     assert_eq!(red.to_argb(), 0xFFFF0000);
     /// #
@@ -75,12 +75,12 @@ impl Color {
     /// Create a color from RGB values (alpha = 255).
     ///
     /// This is a shorthand for [`Color::new()`] with a fully opaque alpha
-    /// channel
+    /// channel.
     ///
     /// # Parameters
     ///
     /// - `red`: Red channel (0-255).
-    /// - `green`: green channel (0-255).
+    /// - `green`: Green channel (0-255).
     /// - `blue`: Blue channel (0-255).
     ///
     /// # Examples
@@ -112,12 +112,12 @@ impl Color {
     /// Create a color from an ARGB integer.
     ///
     /// The integer packs the alpha, red, green, and blue channels into a
-    /// a single `u32`, for example `0xFF00FF00` for opaque green. This is the
+    /// single `u32`, for example `0xFF00FF00` for opaque green. This is the
     /// inverse of [`Color::to_argb()`].
     ///
     /// # Parameters
     ///
-    /// - `argb`: The color as packed `0xAARRGGBB` integer.
+    /// - `argb`: The color as a packed `0xAARRGGBB` integer.
     ///
     /// # Examples
     ///
@@ -1053,7 +1053,7 @@ impl StyleRange {
     ///
     /// # Parameters
     ///
-    /// -`pos`: The absolute, zero-indexed `(row, column)` worksheet position
+    /// - `pos`: The absolute, zero-indexed `(row, column)` worksheet position
     ///   of the cell.
     ///
     /// # Examples
