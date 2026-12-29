@@ -253,8 +253,24 @@ pub struct Xls<RS> {
 impl<RS: Read + Seek> Xls<RS> {
     /// Creates a new instance using `Options` to inform parsing.
     ///
+    /// # Parameters
+    ///
+    /// - `reader`: The reader with the xls data. `RS` can be any type that
+    ///   implements the [`Read`] and [`Seek`]
+    ///   traits, such as a [`File`](std::fs::File) or a
+    ///   [`Cursor`](std::io::Cursor) of bytes.
+    /// - `options`: An [`XlsOptions`] struct with the parsing options.
+    ///
+    /// # Errors
+    ///
+    /// - [`XlsError::Cfb`] if the data is not a valid compound file or the
+    ///   workbook stream is missing.
+    /// - Other [`XlsError`] variants if a workbook record cannot be parsed.
+    ///
+    /// # Examples
+    ///
     /// ```
-    /// use calamine::{Xls,XlsOptions};
+    /// use calamine::{Xls, XlsOptions};
     /// # use std::io::Cursor;
     /// # const BYTES: &[u8] = b"";
     ///
@@ -320,6 +336,47 @@ impl<RS: Read + Seek> Xls<RS> {
         debug!("xls parsed");
 
         Ok(xls)
+    }
+
+    /// Gets the worksheet merge cell dimensions
+    ///
+    /// This method is deprecated; use
+    /// [`merge_cells_by_sheet_name()`](Self::merge_cells_by_sheet_name)
+    /// instead.
+    ///
+    /// # Parameters
+    ///
+    /// - `name`: The name of the worksheet.
+    ///
+    #[doc(hidden)]
+    #[deprecated(
+        since = "0.36.0",
+        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
+    )]
+    pub fn worksheet_merge_cells(&self, name: &str) -> Option<Vec<Dimensions>> {
+        self.sheets.get(name).map(|r| r.merge_cells.clone())
+    }
+
+    /// Get the nth worksheet. Shortcut for getting the nth
+    /// sheet name, then the corresponding worksheet.
+    ///
+    /// This method is deprecated; use
+    /// [`merge_cells_by_sheet_id()`](Self::merge_cells_by_sheet_id) instead.
+    ///
+    /// # Parameters
+    ///
+    /// - `n`: The zero-based index of the worksheet.
+    ///
+    #[doc(hidden)]
+    #[deprecated(
+        since = "0.36.0",
+        note = "use `merge_cells_by_sheet_name()` or `merge_cells_by_sheet_id()` instead"
+    )]
+    pub fn worksheet_merge_cells_at(&self, n: usize) -> Option<Vec<Dimensions>> {
+        let sheet = self.metadata().sheets.get(n)?;
+
+        #[allow(deprecated)]
+        self.worksheet_merge_cells(&sheet.name)
     }
 
     /// Get the workbook document properties.
