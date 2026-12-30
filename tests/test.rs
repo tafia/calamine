@@ -2519,6 +2519,22 @@ fn test_xls_formula_sheet_names() {
 }
 
 #[test]
+fn test_xls_formula_long_strings() {
+    // Test that text results of formulas that are too long for one String
+    // record are read in full.
+    let mut excel: Xls<_> = wb("formula_long_strings.xls");
+    let range = excel.worksheet_range("Sheet1").unwrap();
+    range_eq!(
+        range,
+        [
+            [String("0123456789".repeat(1000))],
+            [String("0123456€日9".repeat(1000))],
+            [String("short1".to_string())],
+        ]
+    );
+}
+
+#[test]
 fn test_xls_formula_relative_references() {
     // Test that relative, absolute and mixed references, including those in
     // formulas filled down a column, are read from an xls file as the same
