@@ -3889,6 +3889,29 @@ fn test_ods_header_row() {
 }
 
 #[test]
+fn test_ods_header_row_past_last_used_row() {
+    // Test that a header row past the last used row returns an empty range
+    // instead of panicking. See issue #920.
+    let mut ods: Ods<_> = wb("header-row-past-end.ods");
+    let range = ods.worksheet_range("Z").unwrap();
+    assert_eq!(range.start(), Some((2, 0)));
+    assert_eq!(range.end(), Some((6, 2)));
+
+    let range = ods
+        .with_header_row(HeaderRow::Row(6))
+        .worksheet_range("Z")
+        .unwrap();
+    assert_eq!(range.start(), Some((6, 0)));
+    assert_eq!(range.end(), Some((6, 2)));
+
+    let range = ods
+        .with_header_row(HeaderRow::Row(10))
+        .worksheet_range("Z")
+        .unwrap();
+    assert_eq!(range, Range::empty());
+}
+
+#[test]
 fn test_ods_repeated_empty_cells() {
     // Test that single and multiple repeated empty rows in an ods file are
     // expanded.
