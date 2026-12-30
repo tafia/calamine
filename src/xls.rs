@@ -1588,6 +1588,11 @@ fn read_dbcs(
     let mut s = String::with_capacity(len);
     while len > 0 {
         let (l, at) = encoding.decode_to(r.data, len, &mut s, Some(high_byte));
+        let last = if high_byte && at >= 2 {
+            read_u16(&r.data[at - 2..])
+        } else {
+            0
+        };
         r.data = &r.data[at..];
         len -= l;
         if len > 0 {
@@ -1599,6 +1604,17 @@ fn read_dbcs(
                 };
                 high_byte = flags & 0x1 != 0;
                 r.data = rest;
+                // A surrogate pair can be split over two records. Its first
+                // half has been read as a replacement character.
+                if high_byte && r.data.len() >= 2 {
+                    let pair = [last, read_u16(r.data)];
+                    if let Some(Ok(c @ '\u{10000}'..)) = char::decode_utf16(pair).next() {
+                        s.pop();
+                        s.push(c);
+                        r.data = &r.data[2..];
+                        len -= 1;
+                    }
+                }
             } else {
                 return Err(XlsError::EoStream("dbcs"));
             }
@@ -3297,6 +3313,39 @@ mod tests {
             read_dbcs(&encoding, 2, &mut record, true),
             Err(XlsError::EoStream("dbcs"))
         ));
+    }
+
+    #[test]
+    fn test_xls_dbcs_split_surrogate_pair() {
+        // Test that a surrogate pair split over two records is read as one
+        // character, and that unpaired surrogates are still replaced.
+        let encoding = XlsEncoding::from_codepage(1200).unwrap();
+        let cases: [(&[u8], &[u8], usize, &str); 5] = [
+            // The pair D83D DE00, with and without text around it.
+            (&[0x3D, 0xD8], &[1, 0x00, 0xDE], 2, "\u{1F600}"),
+            (
+                &[b'a', 0, 0x3D, 0xD8],
+                &[1, 0x00, 0xDE, b'b', 0],
+                4,
+                "a\u{1F600}b",
+            ),
+            // A first half followed by another character or by compressed text.
+            (&[0x3D, 0xD8], &[1, b'b', 0], 2, "\u{FFFD}b"),
+            (&[0x3D, 0xD8], &[0, b'b', b'c'], 3, "\u{FFFD}bc"),
+            // A second half without a first half.
+            (&[b'a', 0], &[1, 0x00, 0xDE], 2, "a\u{FFFD}"),
+        ];
+
+        for (data, cont, len, expected) in cases {
+            let mut record = Record {
+                typ: 0x00FC,
+                data,
+                cont: vec![cont],
+            };
+            let s = read_dbcs(&encoding, len, &mut record, true).unwrap();
+            assert_eq!(s, expected);
+            assert!(record.data.is_empty());
+        }
     }
 
     #[test]
