@@ -1413,6 +1413,15 @@ impl<T: CellType> Range<T> {
     /// ```
     ///
     pub fn set_value(&mut self, absolute_position: (u32, u32), value: T) {
+        if self.is_empty() {
+            // An empty range has no start position yet, so the first value
+            // becomes a one-cell range at its absolute position.
+            self.start = absolute_position;
+            self.end = absolute_position;
+            self.inner = vec![value];
+            return;
+        }
+
         assert!(
             self.start.0 <= absolute_position.0 && self.start.1 <= absolute_position.1,
             "absolute_position out of bounds"
