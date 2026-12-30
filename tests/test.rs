@@ -4529,6 +4529,45 @@ fn test_xlsx_cell_values_and_formulas_in_cdata() {
 }
 
 #[test]
+fn test_xlsx_cell_with_ext_lst() {
+    // Test that an <extLst> element in a cell is skipped and that the value and
+    // formula of the cell are kept. See issue #906.
+    let mut excel: Xlsx<_> = wb("cell_ext_lst.xlsx");
+    let expected = [
+        [Float(1.5), Float(10.0)],
+        [String("shared".to_string()), Float(20.0)],
+        [Float(30.0), Float(31.0)],
+        [String("inline".to_string()), Float(40.0)],
+        [Float(2.5), Float(50.0)],
+    ];
+
+    let values = excel.worksheet_range("Sheet1").unwrap();
+    range_eq!(values, expected);
+
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    range_eq!(formulas, [["B1+B2", "A3+1"]]);
+
+    let mut reader = excel.worksheet_cells_reader("Sheet1").unwrap();
+    for value in expected.iter().flatten() {
+        let (cell, _) = reader.next_cell_with_style_id().unwrap().unwrap();
+        assert_eq!(&Data::from(cell.get_value().clone()), value);
+    }
+    drop(reader);
+
+    let mut reader = excel.worksheet_cells_reader("Sheet1").unwrap();
+    for (i, value) in expected.iter().flatten().enumerate() {
+        let cell = reader.next_cell_with_formula().unwrap().unwrap();
+        let formula = match i {
+            4 => Some("B1+B2"),
+            5 => Some("A3+1"),
+            _ => None,
+        };
+        assert_eq!(&Data::from(cell.value), value);
+        assert_eq!(cell.formula.as_deref(), formula);
+    }
+}
+
+#[test]
 fn test_xls_formula_date_format() {
     let mut wb: Xls<_> = wb("formula-date-format.xls");
     let range = wb.worksheet_range("Sheet1").unwrap();

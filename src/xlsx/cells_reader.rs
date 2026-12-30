@@ -293,14 +293,16 @@ where
                                     formats: self.formats,
                                     is_1904: self.is_1904,
                                 };
-                                value = read_value(
+                                if let Some(v) = read_value(
                                     &ctx,
                                     &mut self.xml,
                                     &e,
                                     style_attr,
                                     type_attr,
                                     &mut self.value_bufs,
-                                )?;
+                                )? {
+                                    value = v;
+                                }
                             }
                             Ok(Event::End(e)) if e.local_name().as_ref() == "c" => break,
                             Ok(Event::Eof) => return Err(XlsxError::XmlEof("c")),
@@ -373,14 +375,16 @@ where
                                     formats: self.formats,
                                     is_1904: self.is_1904,
                                 };
-                                value = read_value(
+                                if let Some(v) = read_value(
                                     &ctx,
                                     &mut self.xml,
                                     &e,
                                     style_attr,
                                     type_attr,
                                     &mut self.value_bufs,
-                                )?;
+                                )? {
+                                    value = v;
+                                }
                             }
                             Ok(Event::End(e)) if e.local_name().as_ref() == "c" => break,
                             Ok(Event::Eof) => return Err(XlsxError::XmlEof("c")),
@@ -581,14 +585,16 @@ where
                                     formats: self.formats,
                                     is_1904: self.is_1904,
                                 };
-                                value = read_value(
+                                if let Some(v) = read_value(
                                     &ctx,
                                     &mut self.xml,
                                     &e,
                                     style_attr,
                                     type_attr,
                                     &mut self.value_bufs,
-                                )?;
+                                )? {
+                                    value = v;
+                                }
                             }
                             Ok(Event::End(e)) if e.local_name().as_ref() == "c" => break,
                             Ok(Event::Eof) => return Err(XlsxError::XmlEof("c")),
@@ -750,6 +756,9 @@ where
 
 /// Reads a cell value using pre-extracted `s` and `t` attributes
 /// (avoids repeating attribute iteration on the `<c>` element).
+///
+/// Returns `None` for a child that isn't `<v>`, `<f>` or `<is>`, such as
+/// `<extLst>`, which is skipped with its content.
 fn read_value<'s, RS>(
     ctx: &WorkbookContext<'s>,
     xml: &mut XlReader<'_, RS>,
@@ -757,11 +766,11 @@ fn read_value<'s, RS>(
     style_attr: Option<&str>,
     type_attr: Option<&str>,
     bufs: &mut ValueBufs,
-) -> Result<DataRef<'s>, XlsxError>
+) -> Result<Option<DataRef<'s>>, XlsxError>
 where
     RS: Read + Seek,
 {
-    Ok(match e.local_name().as_ref() {
+    Ok(Some(match e.local_name().as_ref() {
         "is" => {
             // inlineStr
             read_string_with_bufs(xml, e.name(), &mut bufs.xml, &mut bufs.str_inner)?
@@ -785,7 +794,7 @@ where
                 bufs.str_inner.clear();
                 let next = xml.read_event_into(&mut bufs.str_inner)?;
                 if matches!(&next, Event::End(end) if end.name() == e.name()) {
-                    return read_v(ctx, t.as_ref(), style_attr, type_attr);
+                    return read_v(ctx, t.as_ref(), style_attr, type_attr).map(Some);
                 }
                 bufs.value.push_str(&t.xml10_content());
                 event = next;
@@ -810,8 +819,12 @@ where
             xml.read_to_end_into(e.name(), &mut bufs.xml)?;
             DataRef::Empty
         }
-        _n => return Err(XlsxError::UnexpectedNode("v, f, or is")),
-    })
+        _ => {
+            bufs.xml.clear();
+            xml.read_to_end_into(e.name(), &mut bufs.xml)?;
+            return Ok(None);
+        }
+    }))
 }
 
 /// Parse a `<v>` cell value from raw text with pre-extracted
@@ -882,10 +895,6 @@ where
     RS: Read + Seek,
 {
     match e.local_name().as_ref() {
-        "is" | "v" => {
-            xml.read_to_end_into(e.name(), &mut Vec::new())?;
-            Ok(None)
-        }
         "f" => {
             let mut f_buf = Vec::with_capacity(512);
             let mut f = String::new();
@@ -902,7 +911,10 @@ where
             }
             Ok(Some(f))
         }
-        _ => Err(XlsxError::UnexpectedNode("v, f, or is")),
+        _ => {
+            xml.read_to_end_into(e.name(), &mut Vec::new())?;
+            Ok(None)
+        }
     }
 }
 
