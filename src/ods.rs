@@ -307,9 +307,15 @@ where
     }
 
     fn worksheets(&mut self) -> Vec<(String, Range<Data>)> {
-        self.sheets
+        // The sheets are stored by name, so take the workbook order from the
+        // metadata.
+        self.metadata
+            .sheets
             .iter()
-            .map(|(name, (range, _formula))| (name.to_owned(), range.clone()))
+            .filter_map(|sheet| {
+                let (range, _formula) = self.sheets.get(&sheet.name)?;
+                Some((sheet.name.clone(), range.clone()))
+            })
             .collect()
     }
 

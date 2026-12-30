@@ -557,9 +557,15 @@ impl<RS: Read + Seek> Reader<RS> for Xls<RS> {
     }
 
     fn worksheets(&mut self) -> Vec<(String, Range<Data>)> {
-        self.sheets
+        // The sheets are stored by name, so take the workbook order from the
+        // metadata.
+        self.metadata
+            .sheets
             .iter()
-            .map(|(name, sheet)| (name.to_owned(), sheet.range.clone()))
+            .filter_map(|sheet| {
+                let range = self.sheets.get(&sheet.name)?.range.clone();
+                Some((sheet.name.clone(), range))
+            })
             .collect()
     }
 
