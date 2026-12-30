@@ -497,13 +497,13 @@ impl DataType for DataRef<'_> {
 
 impl PartialEq<&str> for DataRef<'_> {
     fn eq(&self, other: &&str) -> bool {
-        matches!(self, DataRef::String(s) if s == other)
+        self.get_string() == Some(*other)
     }
 }
 
 impl PartialEq<str> for DataRef<'_> {
     fn eq(&self, other: &str) -> bool {
-        matches!(self, DataRef::String(s) if s == other)
+        self.get_string() == Some(other)
     }
 }
 
@@ -1571,6 +1571,16 @@ mod tests {
         assert_eq!(Data::Float(100.0), 100.0f64);
         assert_eq!(Data::Bool(true), true);
         assert_eq!(Data::Int(100), 100i64);
+    }
+
+    #[test]
+    fn test_all_data_ref_string_partial_eq() {
+        // Test that both kinds of DataRef string compare with a str.
+        assert_eq!(DataRef::SharedString("value"), "value");
+        assert_eq!(DataRef::SharedString("value"), "value"[..]);
+        assert_eq!(DataRef::String("value".to_string()), "value");
+        assert_eq!(DataRef::String("value".to_string()), "value"[..]);
+        assert_ne!(DataRef::SharedString("value"), "other");
     }
 
     #[test]
