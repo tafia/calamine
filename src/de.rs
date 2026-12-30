@@ -328,7 +328,6 @@ where
     headers: Option<Vec<String>>,
     rows: Rows<'cell, T>,
     current_pos: (u32, u32),
-    end_pos: (u32, u32),
     _priv: PhantomData<D>,
 }
 
@@ -344,7 +343,6 @@ where
         let mut rows = range.rows();
 
         let mut current_pos = range.start().unwrap_or((0, 0));
-        let end_pos = range.end().unwrap_or((0, 0));
 
         let (column_indexes, headers) = match builder.headers {
             Headers::None => ((0..range.width()).collect(), None),
@@ -389,7 +387,6 @@ where
             headers,
             rows,
             current_pos,
-            end_pos,
             _priv: PhantomData,
         })
     }
@@ -407,14 +404,14 @@ where
             column_indexes,
             headers,
             rows,
-            mut current_pos,
+            current_pos,
             ..
         } = self;
 
         if let Some(row) = rows.next() {
-            current_pos.0 += 1;
             let headers = headers.as_ref().map(|h| &**h);
-            let de = RowDeserializer::new(column_indexes, headers, row, current_pos);
+            let de = RowDeserializer::new(column_indexes, headers, row, *current_pos);
+            current_pos.0 += 1;
             Some(Deserialize::deserialize(de))
         } else {
             None
@@ -422,9 +419,7 @@ where
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = (self.end_pos.0 - self.current_pos.0) as usize;
-
-        (remaining, Some(remaining))
+        self.rows.size_hint()
     }
 }
 
@@ -457,7 +452,8 @@ where
     /// - `headers` – optional header names parallel to `column_indexes`. When
     ///   present, the struct/map deserialization is driven by `visit_map`.
     /// - `cells` – the full row slice (indexed by `column_indexes`).
-    /// - `pos` – `(row, col)` position used in error reporting.
+    /// - `pos` – `(row, col)` position of the first cell in `cells`, used in
+    ///   error reporting.
     pub fn new(
         column_indexes: &'header [usize],
         headers: Option<&'header [String]>,
@@ -475,6 +471,11 @@ where
 
     fn has_headers(&self) -> bool {
         self.headers.is_some()
+    }
+
+    // The position of the cell at `index` in the row.
+    fn cell_pos(&self, index: usize) -> (u32, u32) {
+        (self.pos.0, self.pos.1 + index as u32)
     }
 }
 
@@ -533,9 +534,9 @@ where
     where
         D: DeserializeSeed<'de>,
     {
-        match self.iter.next().map(|i| &self.cells[*i]) {
-            Some(value) => {
-                let de = value.to_cell_deserializer(self.pos);
+        match self.iter.next() {
+            Some(&i) => {
+                let de = self.cells[i].to_cell_deserializer(self.cell_pos(i));
                 seed.deserialize(de).map(Some)
             }
             None => Ok(None),
@@ -580,12 +581,11 @@ where
         &mut self,
         seed: K,
     ) -> Result<K::Value, Self::Error> {
-        let cell = self
+        let i = self
             .peek
             .take()
-            .map(|i| &self.cells[i])
             .ok_or(DeError::UnexpectedEndOfRow { pos: self.pos })?;
-        let de = cell.to_cell_deserializer(self.pos);
+        let de = self.cells[i].to_cell_deserializer(self.cell_pos(i));
         seed.deserialize(de)
     }
 }
@@ -839,6 +839,9 @@ impl<'de> serde::Deserializer<'de> for DataDeserializer<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::Data;
+
     #[test]
     fn test_deserialize_enum() {
         use crate::ToCellDeserializer;
@@ -856,5 +859,82 @@ mod tests {
             .unwrap(),
             Content::Foo
         );
+    }
+
+    #[test]
+    fn test_all_deserialize_error_position() {
+        // Test that a cell error is reported at the position of the cell in the
+        // worksheet, with and without headers, for a range that doesn't start
+        // at A1. See issue #914.
+        let mut range: Range<Data> = Range::new((2, 1), (5, 2));
+        for row in 2..=5 {
+            range.set_value((row, 1), Data::String("x".to_string()));
+            range.set_value((row, 2), Data::Float(1.0));
+        }
+        range.set_value((2, 2), Data::String("y".to_string()));
+        range.set_value((5, 2), Data::Error(CellErrorType::NA));
+
+        let error_pos = |result: Option<Result<(String, f64), DeError>>| match result {
+            Some(Err(DeError::CellError { pos, .. })) => pos,
+            other => panic!("expected a cell error, got {other:?}"),
+        };
+
+        let rows = RangeDeserializerBuilder::new().from_range(&range).unwrap();
+        assert_eq!(error_pos(rows.last()), (5, 2));
+
+        let rows = RangeDeserializerBuilder::with_headers(&["x", "y"])
+            .from_range(&range)
+            .unwrap();
+        assert_eq!(error_pos(rows.last()), (5, 2));
+
+        range.set_value((2, 2), Data::Error(CellErrorType::NA));
+        let mut rows = RangeDeserializerBuilder::new()
+            .has_headers(false)
+            .from_range(&range)
+            .unwrap();
+        assert_eq!(error_pos(rows.next()), (2, 2));
+
+        // Struct fields are read through the map access.
+        #[derive(Debug, serde_derive::Deserialize)]
+        struct Record {
+            #[allow(dead_code)]
+            y: f64,
+        }
+        range.set_value((2, 2), Data::String("y".to_string()));
+        let rows = RangeDeserializerBuilder::new()
+            .from_range::<_, Record>(&range)
+            .unwrap();
+        assert!(matches!(
+            rows.last(),
+            Some(Err(DeError::CellError { pos: (5, 2), .. }))
+        ));
+    }
+
+    #[test]
+    fn test_all_deserialize_size_hint() {
+        // Test that the size hint is the number of rows left to read. See issue
+        // #914.
+        let mut range: Range<Data> = Range::new((0, 0), (2, 0));
+        for row in 0..=2 {
+            range.set_value((row, 0), Data::Float(1.0));
+        }
+
+        for (has_headers, count) in [(true, 2), (false, 3)] {
+            let mut rows = RangeDeserializerBuilder::new()
+                .has_headers(has_headers)
+                .from_range::<_, (f64,)>(&range)
+                .unwrap();
+            for remaining in (0..count).rev() {
+                assert_eq!(rows.size_hint(), (remaining + 1, Some(remaining + 1)));
+                assert!(rows.next().is_some());
+            }
+            assert_eq!(rows.size_hint(), (0, Some(0)));
+        }
+
+        let empty: Range<Data> = Range::empty();
+        let rows = RangeDeserializerBuilder::new()
+            .from_range::<_, (f64,)>(&empty)
+            .unwrap();
+        assert_eq!(rows.size_hint(), (0, Some(0)));
     }
 }
