@@ -6650,6 +6650,28 @@ fn test_all_range_set_value_below_last_row() {
 }
 
 #[test]
+fn test_all_range_set_value_on_empty_range() {
+    // Test that setting the first value of an empty range expands it to a
+    // one-cell range at that position. See issue #917.
+    let mut range = Range::<Data>::empty();
+    range.set_value((0, 0), Data::Int(1));
+
+    assert_eq!(range.start(), Some((0, 0)));
+    assert_eq!(range.end(), Some((0, 0)));
+    assert_eq!(range.get_size(), (1, 1));
+    assert_eq!(range.get_value((0, 0)), Some(&Data::Int(1)));
+
+    let mut range = Range::<Data>::empty();
+    range.set_value((2, 3), Data::Int(42));
+
+    assert_eq!(range.start(), Some((2, 3)));
+    assert_eq!(range.end(), Some((2, 3)));
+    assert_eq!(range.get_size(), (1, 1));
+    assert_eq!(range.get_value((2, 3)), Some(&Data::Int(42)));
+    assert_eq!(range.get_value((0, 0)), None);
+}
+
+#[test]
 fn test_all_range_into_rows() {
     // Test that empty ranges yield no rows and offset ranges move cells
     // in row order without cloning. See issue #173.
