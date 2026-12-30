@@ -2888,6 +2888,36 @@ fn test_ods_sheets_metadata() {
 }
 
 #[test]
+fn test_xls_worksheets_in_workbook_order() {
+    // Test that worksheets() returns the sheets of an xls file in the order of
+    // the workbook, like sheet_names(), and not sorted by name.
+    let mut workbook: Xls<_> = wb("any_sheets.xls");
+
+    let worksheets = workbook.worksheets();
+    let names: Vec<&str> = worksheets.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["Visible", "Hidden", "VeryHidden", "Chart"]);
+
+    for (name, range) in &worksheets {
+        assert_eq!(range, &workbook.worksheet_range(name).unwrap());
+    }
+}
+
+#[test]
+fn test_ods_worksheets_in_workbook_order() {
+    // Test that worksheets() returns the sheets of an ods file in the order of
+    // the workbook, like sheet_names(), and not sorted by name.
+    let mut workbook: Ods<_> = wb("any_sheets.ods");
+
+    let worksheets = workbook.worksheets();
+    let names: Vec<&str> = worksheets.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["Visible", "Hidden", "VeryHidden", "Chart"]);
+
+    for (name, range) in &worksheets {
+        assert_eq!(range, &workbook.worksheet_range(name).unwrap());
+    }
+}
+
+#[test]
 fn test_all_macro_sheets() {
     // Test that Excel 4.0 macro sheets and international macro sheets are read
     // as macro sheets, along with their cells and formulas. The files are the
