@@ -18,9 +18,9 @@ use crate::formats::{
 #[cfg(feature = "picture")]
 use crate::utils::read_usize;
 use crate::utils::{
-    check_token_len, escape_formula_string, push_cell_ref, push_column, quote_sheet_name, read_f64,
-    read_i16, read_i32, read_u16, read_u32, SharedFormulaIndex, TokenLenError, COL_RELATIVE,
-    ROW_RELATIVE,
+    check_token_len, escape_formula_string, push_cell_ref, push_column, quote_external_sheet_name,
+    quote_sheet_name, read_f64, read_i16, read_i32, read_u16, read_u32, SharedFormulaIndex,
+    TokenLenError, COL_RELATIVE, ROW_RELATIVE,
 };
 use crate::vba::VbaProject;
 use crate::{
@@ -581,9 +581,33 @@ type CellPos = (u32, u32);
 
 #[derive(Debug, Clone, Copy)]
 struct Xti {
-    _isup_book: u16,
+    isup_book: u16,
     itab_first: i16,
     _itab_last: i16,
+}
+
+impl Xti {
+    /// Whether the sheets aren't in this workbook.
+    fn is_external(&self, sup_books: &[SupBook]) -> bool {
+        matches!(
+            sup_books.get(usize::from(self.isup_book)),
+            Some(SupBook::NoSheets | SupBook::External(_))
+        )
+    }
+}
+
+/// A `SupBook` record: the workbook that the sheets of an [`Xti`] are in.
+#[derive(Debug)]
+enum SupBook {
+    /// This workbook, or the same sheet of it.
+    Internal,
+
+    /// An add-in or an unused link, which have no sheets.
+    NoSheets,
+
+    /// Another workbook, with its sheet names. A name that is too long is
+    /// `None`.
+    External(Vec<Option<String>>),
 }
 
 impl<RS: Read + Seek> Xls<RS> {
@@ -592,6 +616,7 @@ impl<RS: Read + Seek> Xls<RS> {
         let mut strings = Vec::new();
         let mut defined_names = Vec::new();
         let mut xtis = Vec::new();
+        let mut sup_books = Vec::new();
         let mut formats = BTreeMap::new();
         let mut xfs = Vec::new();
         let mut biff = Biff::Biff8; // Binary Interchange File Format (BIFF) version
@@ -661,6 +686,8 @@ impl<RS: Read + Seek> Xls<RS> {
                         r.need_len(2, "ExternSheet")?;
                         xtis.extend(parse_extern_sheet(&r, biff));
                     }
+                    // SupBook (MS-XLS 2.4.271)
+                    0x01AE => sup_books.push(parse_sup_book(&r, &encoding)?),
                     // SST (MS-XLS 2.4.265)
                     0x00FC => strings = parse_sst(&mut r, &encoding)?,
                     #[cfg(feature = "picture")]
@@ -682,7 +709,7 @@ impl<RS: Read + Seek> Xls<RS> {
         {
             xtis = (0..sheet_names.len())
                 .map(|i| Xti {
-                    _isup_book: 0,
+                    isup_book: 0,
                     itab_first: i as i16,
                     _itab_last: i as i16,
                 })
@@ -698,14 +725,21 @@ impl<RS: Read + Seek> Xls<RS> {
 
         debug!("formats: {:?}", self.formats);
 
+        // The name of the sheet that each XTI refers to, as in a formula.
+        let xti_sheets = xtis
+            .iter()
+            .map(|xti| xti_sheet_name(xti, &sup_books, &sheet_names))
+            .collect::<Vec<_>>();
+
         let defined_names = defined_names
             .into_iter()
             .map(|(name, (i, mut f))| {
                 if let Some(i) = i {
                     let sh = xtis
                         .get(i)
+                        .filter(|xti| !xti.is_external(&sup_books))
                         .and_then(|xti| sheet_names.get(xti.itab_first as usize))
-                        .map_or("#REF", |sh| &sh.1);
+                        .map_or_else(|| extern_sheet(i, &xti_sheets), |sh| &sh.1);
                     f = format!("{sh}!{f}");
                 }
                 (name, f)
@@ -716,10 +750,6 @@ impl<RS: Read + Seek> Xls<RS> {
 
         let mut sheets = BTreeMap::new();
         let mut total_cells = 0usize;
-        let fmla_sheet_names = sheet_names
-            .iter()
-            .map(|(_, n)| quote_sheet_name(n).into_owned())
-            .collect::<Vec<_>>();
         for (pos, name) in sheet_names {
             // The sheet offset comes from the file and can point past the end
             // of the workbook stream.
@@ -816,9 +846,8 @@ impl<RS: Read + Seek> Xls<RS> {
                         } else {
                             let fmla = parse_formula(
                                 &r.data[20..],
-                                &fmla_sheet_names,
+                                &xti_sheets,
                                 &defined_names,
-                                &xtis,
                                 &encoding,
                                 biff,
                                 fmla_pos,
@@ -866,9 +895,8 @@ impl<RS: Read + Seek> Xls<RS> {
                 };
                 match parse_formula(
                     &shared_formulas[shared_index].1,
-                    &fmla_sheet_names,
+                    &xti_sheets,
                     &defined_names,
-                    &xtis,
                     &encoding,
                     biff,
                     pos,
@@ -1050,7 +1078,7 @@ fn parse_extern_sheet(r: &Record<'_>, biff: Biff) -> Vec<Xti> {
                 .iter()
                 .take(cxti)
                 .map(|xti| Xti {
-                    _isup_book: read_u16(&xti[..2]),
+                    isup_book: read_u16(&xti[..2]),
                     itab_first: read_i16(&xti[2..4]),
                     _itab_last: read_i16(&xti[4..]),
                 })
@@ -1060,6 +1088,52 @@ fn parse_extern_sheet(r: &Record<'_>, biff: Biff) -> Vec<Xti> {
         // tokens embed sheet indices directly, so no XTI table needed.
         Biff::Biff2 | Biff::Biff3 | Biff::Biff4 | Biff::Biff5 => Vec::new(),
     }
+}
+
+/// The maximum length of a sheet name in a `BoundSheet8` record, whose length
+/// field has one byte. Excel's own limit is 31.
+const MAX_SHEET_NAME_LEN: usize = 255;
+
+/// Read a `SupBook` record: `ctab(2) cch(2)`, followed by the path of the
+/// workbook and the names of its `ctab` sheets unless `cch` marks this workbook
+/// or an add-in.
+///
+/// Names that can't be read are left out, since they are only used to write
+/// formulas. So are names over [`MAX_SHEET_NAME_LEN`], since each reference to
+/// the sheet would hold a copy.
+fn parse_sup_book(r: &Record<'_>, encoding: &XlsEncoding) -> Result<SupBook, XlsError> {
+    r.need_len(4, "SupBook")?;
+    let ctab = usize::from(read_u16(r.data));
+    let cch = match read_u16(&r.data[2..]) {
+        0x0401 => return Ok(SupBook::Internal),
+        0x3A01 => return Ok(SupBook::NoSheets),
+        cch => usize::from(cch),
+    };
+
+    let mut names = Vec::new();
+    let mut data = &r.data[4..];
+    let mut path = String::new();
+    if let Ok(len) = read_unicode_string_no_cch(encoding, data, cch, &mut path) {
+        match path.as_str() {
+            // A link to the same sheet.
+            "\0" => return Ok(SupBook::Internal),
+            // An unused link.
+            " " => return Ok(SupBook::NoSheets),
+            _ => (),
+        }
+        data = &data[len..];
+        while names.len() < ctab && data.len() > 2 {
+            let mut name = String::new();
+            let cch = usize::from(read_u16(data));
+            let Ok(len) = read_unicode_string_no_cch(encoding, &data[2..], cch, &mut name) else {
+                break;
+            };
+            // Keep the position of a name that is too long, for the next sheets.
+            names.push((cch <= MAX_SHEET_NAME_LEN).then_some(name));
+            data = &data[2 + len..];
+        }
+    }
+    Ok(SupBook::External(names))
 }
 
 fn parse_number(r: &[u8], formats: &[CellFormat], is_1904: bool) -> Result<Cell<Data>, XlsError> {
@@ -1675,11 +1749,38 @@ fn write_absolute_cell_ref(f: &mut String, col: u32, row: u32) {
     write!(f, "${}", row + 1).unwrap();
 }
 
-/// Get the name of the sheet that an XTI index refers to.
-fn xti_sheet_name<'a>(ixti: u16, xtis: &[Xti], sheets: &'a [String]) -> &'a str {
-    xtis.get(ixti as usize)
-        .and_then(|xti| sheets.get(xti.itab_first as usize))
-        .map_or("#REF", |sheet| sheet)
+/// Get the name of the sheet that an XTI refers to, as written in a formula.
+///
+/// A sheet of another workbook is written as `[1]Sheet1`, where the number is
+/// the position of the workbook among the other workbooks.
+fn xti_sheet_name(xti: &Xti, sup_books: &[SupBook], sheets: &[(usize, String)]) -> String {
+    // A negative index is a deleted sheet, or a reference to a whole workbook.
+    let name = usize::try_from(xti.itab_first).ok().and_then(|itab| {
+        let isup_book = usize::from(xti.isup_book);
+        match sup_books.get(isup_book) {
+            Some(SupBook::NoSheets) => None,
+            Some(SupBook::External(names)) => {
+                let book = sup_books[..=isup_book]
+                    .iter()
+                    .filter(|book| matches!(book, SupBook::External(_)))
+                    .count();
+                names
+                    .get(itab)?
+                    .as_ref()
+                    .map(|name| quote_external_sheet_name(book, name))
+            }
+            // Before BIFF8 there are no SupBook records.
+            Some(SupBook::Internal) | None => sheets
+                .get(itab)
+                .map(|(_, name)| quote_sheet_name(name).into_owned()),
+        }
+    });
+    name.unwrap_or_else(|| "#REF".to_string())
+}
+
+/// Get the name of the sheet that the `ixti` of a 3D reference token refers to.
+fn extern_sheet(ixti: usize, xti_sheets: &[String]) -> &str {
+    xti_sheets.get(ixti).map_or("#REF", |s| s)
 }
 
 /// Read a `RefU`: `rwFirst(2) rwLast(2) colFirst(1) colLast(1)`.
@@ -1951,9 +2052,8 @@ fn check_name_token_len(rgce: &[u8], len: usize) -> Result<(), XlsError> {
 /// positions, so they cannot be decoded without it.
 fn parse_formula(
     mut rgce: &[u8],
-    sheets: &[String],
+    xti_sheets: &[String],
     names: &[(String, String)],
-    xtis: &[Xti],
     encoding: &XlsEncoding,
     biff: Biff,
     anchor: (u32, u32),
@@ -1978,9 +2078,9 @@ fn parse_formula(
             0x3a | 0x5a | 0x7a => {
                 // PtgRef3d
                 check_token_len("PtgRef3d", rgce, 6)?;
-                let ixti = read_u16(&rgce[0..2]);
+                let ixti = usize::from(read_u16(&rgce[0..2]));
                 stack.push(formula.len());
-                formula.push_str(xti_sheet_name(ixti, xtis, sheets));
+                formula.push_str(extern_sheet(ixti, xti_sheets));
                 formula.push('!');
                 push_cell_ref(
                     u32::from(read_u16(&rgce[2..4])),
@@ -1992,9 +2092,9 @@ fn parse_formula(
             0x3b | 0x5b | 0x7b => {
                 // PtgArea3d
                 check_token_len("PtgArea3d", rgce, 10)?;
-                let ixti = read_u16(&rgce[0..2]);
+                let ixti = usize::from(read_u16(&rgce[0..2]));
                 stack.push(formula.len());
-                formula.push_str(xti_sheet_name(ixti, xtis, sheets));
+                formula.push_str(extern_sheet(ixti, xti_sheets));
                 formula.push('!');
                 push_cell_ref(
                     u32::from(read_u16(&rgce[2..4])),
@@ -2012,9 +2112,9 @@ fn parse_formula(
             0x3c | 0x5c | 0x7c => {
                 // PtgRefErr3d
                 check_token_len("PtgRefErr3d", rgce, 6)?;
-                let ixti = read_u16(&rgce[0..2]);
+                let ixti = usize::from(read_u16(&rgce[0..2]));
                 stack.push(formula.len());
-                formula.push_str(xti_sheet_name(ixti, xtis, sheets));
+                formula.push_str(extern_sheet(ixti, xti_sheets));
                 formula.push('!');
                 formula.push_str("#REF!");
                 rgce = &rgce[6..];
@@ -2022,9 +2122,9 @@ fn parse_formula(
             0x3d | 0x5d | 0x7d => {
                 // PtgAreaErr3d
                 check_token_len("PtgAreaErr3d", rgce, 10)?;
-                let ixti = read_u16(&rgce[0..2]);
+                let ixti = usize::from(read_u16(&rgce[0..2]));
                 stack.push(formula.len());
-                formula.push_str(xti_sheet_name(ixti, xtis, sheets));
+                formula.push_str(extern_sheet(ixti, xti_sheets));
                 formula.push('!');
                 formula.push_str("#REF!");
                 rgce = &rgce[10..];
@@ -2588,7 +2688,7 @@ mod tests {
         // cce = 8, then PtgStr(0x17) cch=6 "SCHUCH" - the literal ends the rgce.
         let mut rgce = vec![8u8, 0, 0x17, 6];
         rgce.extend_from_slice(b"SCHUCH");
-        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff5, (0, 0)).unwrap();
+        let f = parse_formula(&rgce, &[], &[], &enc, Biff::Biff5, (0, 0)).unwrap();
         assert_eq!(f, "\"SCHUCH\"");
     }
 
@@ -2600,7 +2700,7 @@ mod tests {
         // cce = 9, then PtgStr(0x17) cch=6, grbit=0 (compressed), "SCHUCH".
         let mut rgce = vec![9u8, 0, 0x17, 6, 0];
         rgce.extend_from_slice(b"SCHUCH");
-        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        let f = parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(f, "\"SCHUCH\"");
     }
 
@@ -2612,19 +2712,19 @@ mod tests {
         let enc = XlsEncoding::from_codepage(1252).unwrap();
         let mut rgce = vec![7, 0, 0x17, 5];
         rgce.extend_from_slice(b"\"q\"q\"");
-        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff5, (0, 0)).unwrap();
+        let f = parse_formula(&rgce, &[], &[], &enc, Biff::Biff5, (0, 0)).unwrap();
         assert_eq!(f, r#""""q""q""""#);
 
         // BIFF8 PtgStr, compressed: cch=3, grbit=0, then a"b.
         let enc = XlsEncoding::from_codepage(1200).unwrap();
         let rgce = cell_formula(&[0x17, 3, 0, b'a', b'"', b'b']);
-        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        let f = parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(f, r#""a""b""#);
 
         // BIFF8 PtgStr, UTF-16: cch=2, grbit=1, then "ä" and a quote,
         // concatenated with a literal that is only a quote.
         let rgce = cell_formula(&[0x17, 2, 1, 0xE4, 0, b'"', 0, 0x17, 1, 0, b'"', 0x08]);
-        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        let f = parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(f, r#""ä"""&"""""#);
     }
 
@@ -2635,7 +2735,7 @@ mod tests {
         // cce = 5 covers the whole token stream, but cch claims 6 bytes.
         let mut rgce = vec![5u8, 0, 0x17, 6];
         rgce.extend_from_slice(b"SCH");
-        parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff5, (0, 0)).unwrap_err();
+        parse_formula(&rgce, &[], &[], &enc, Biff::Biff5, (0, 0)).unwrap_err();
     }
 
     // Test that a declared token stream length (cce) beyond the end of the
@@ -2647,7 +2747,7 @@ mod tests {
         let mut rgce = vec![25u8, 0, 0x17, 6];
         rgce.extend_from_slice(b"SCH");
         rgce.extend_from_slice(&[0u8; 17]);
-        parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap_err();
+        parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap_err();
     }
 
     // Test that a PtgName with the one-based name index 0 resolves to #REF!
@@ -2656,7 +2756,7 @@ mod tests {
     fn test_xls_formula_name_index_zero() {
         let enc = XlsEncoding::from_codepage(1252).unwrap();
         let rgce = cell_formula(&[0x23, 0, 0, 0, 0]);
-        let formula = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        let formula = parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(formula, "#REF!");
     }
 
@@ -2667,10 +2767,10 @@ mod tests {
         let enc = XlsEncoding::from_codepage(1252).unwrap();
         // 1+2, then SUM over an absolute area written as an area token and a function token.
         let rgce = cell_formula(&[0x1E, 1, 0, 0x1E, 2, 0, 0x03]);
-        let formula = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        let formula = parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(formula, "1+2");
         let rgce = cell_formula(&[0x25, 0, 0, 1, 0, 0, 0, 1, 0, 0x22, 1, 4, 0]);
-        let formula = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        let formula = parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(formula, "SUM($A$1:$B$2)");
     }
 
@@ -2687,7 +2787,7 @@ mod tests {
             0x25, 1, 0, 2, 0, 1, 0, 2, 0,    // PtgArea $B$2:$C$3.
             0x0F, // PtgIsect.
         ]);
-        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        let f = parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(f, "$A$1 $B$2:$C$3");
 
         // SUM((A1,B2)), a union in a PtgMemArea subexpression.
@@ -2699,13 +2799,13 @@ mod tests {
             0x15, // PtgParen.
             0x22, 1, 4, 0, // PtgFuncVar SUM with 1 argument.
         ]);
-        let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+        let f = parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
         assert_eq!(f, "SUM(($A$1,$B$2))");
 
         // PtgMemErr and PtgMemNoMem have the same layout as PtgMemArea.
         for ptg in [0x47, 0x68] {
             let rgce = cell_formula(&[ptg, 0, 0, 0, 0, 5, 0, 0x44, 0, 0, 0, 0]);
-            let f = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
+            let f = parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap();
             assert_eq!(f, "$A$1");
         }
 
@@ -2716,7 +2816,7 @@ mod tests {
             &[0x29, 6, 0, 0x44, 0, 0, 0, 0][..],
         ] {
             let rgce = cell_formula(tokens);
-            parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap_err();
+            parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0)).unwrap_err();
         }
     }
 
@@ -2752,7 +2852,7 @@ mod tests {
         ];
         for tokens in streams {
             let rgce = cell_formula(tokens);
-            let result = parse_formula(&rgce, &[], &[], &[], &enc, Biff::Biff8, (0, 0));
+            let result = parse_formula(&rgce, &[], &[], &enc, Biff::Biff8, (0, 0));
             assert!(result.is_err(), "tokens {tokens:02x?} should error");
         }
     }
@@ -2801,16 +2901,64 @@ mod tests {
     /// external references.
     fn parse(tokens: &[u8], anchor: (u32, u32), biff: Biff) -> String {
         let encoding = XlsEncoding::from_codepage(1200).unwrap();
-        parse_formula(
-            &cell_formula(tokens),
-            &[],
-            &[],
-            &[],
-            &encoding,
-            biff,
-            anchor,
-        )
-        .unwrap()
+        parse_formula(&cell_formula(tokens), &[], &[], &encoding, biff, anchor).unwrap()
+    }
+
+    /// Get the name of sheet `itab` of the last of `sup_books`, each given as a
+    /// path and sheet names, in a workbook with the sheet `Data`.
+    fn sup_book_sheet_name(sup_books: &[(&str, &[&str])], itab: i16) -> String {
+        let encoding = XlsEncoding::from_codepage(1200).unwrap();
+        let sup_books = sup_books
+            .iter()
+            .map(|(path, names)| {
+                let mut data = (names.len() as u16).to_le_bytes().to_vec();
+                for s in std::iter::once(path).chain(*names) {
+                    data.extend((s.len() as u16).to_le_bytes());
+                    data.push(0); // Compressed characters.
+                    data.extend(s.as_bytes());
+                }
+                let record = Record {
+                    typ: 0x01AE,
+                    data: &data,
+                    cont: Vec::new(),
+                };
+                parse_sup_book(&record, &encoding).unwrap()
+            })
+            .collect::<Vec<_>>();
+        let xti = Xti {
+            isup_book: sup_books.len() as u16 - 1,
+            itab_first: itab,
+            _itab_last: itab,
+        };
+        xti_sheet_name(&xti, &sup_books, &[(0, "Data".to_string())])
+    }
+
+    #[test]
+    fn test_xls_sup_book_numbers() {
+        // Test that an unused link (a space) and a link to the same sheet (NUL)
+        // aren't numbered as other workbooks.
+        let book = ("Book.xls", &["Q1"][..]);
+        assert_eq!(sup_book_sheet_name(&[book], 0), "'[1]Q1'");
+        assert_eq!(
+            sup_book_sheet_name(&[(" ", &[]), ("\0", &[]), book], 0),
+            "'[1]Q1'"
+        );
+        assert_eq!(sup_book_sheet_name(&[book, book], 0), "'[2]Q1'");
+
+        assert_eq!(sup_book_sheet_name(&[(" ", &[])], 0), "#REF");
+        assert_eq!(sup_book_sheet_name(&[("\0", &[])], -2), "#REF");
+    }
+
+    #[test]
+    fn test_xls_sup_book_long_sheet_name() {
+        // Test that a sheet name over 255 characters is ignored, and that the
+        // sheets after it keep their names.
+        let max = "a".repeat(255);
+        let long = "a".repeat(256);
+        let books = [("Book.xls", &[&*max, &*long, "Q3"][..])];
+        assert_eq!(sup_book_sheet_name(&books, 0), format!("[1]{max}"));
+        assert_eq!(sup_book_sheet_name(&books, 1), "#REF");
+        assert_eq!(sup_book_sheet_name(&books, 2), "'[1]Q3'");
     }
 
     #[test]
