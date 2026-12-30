@@ -573,7 +573,15 @@ pub(crate) fn picture_extension(name: &[u8], folder: &[u8]) -> Option<&'static s
         "emf", "wmf", "pict", "jpeg", "jpg", "png", "dib", "gif", "tiff", "eps", "bmp", "wpg",
     ];
 
-    if !name.starts_with(folder) {
+    // The folder must match a whole path component, so a sibling such as
+    // `xl/media2` or `PicturesOld` is not the picture folder. The folder
+    // and the extension match case-insensitively, as the other workbook
+    // part paths do.
+    let folder = folder.strip_suffix(b"/").unwrap_or(folder);
+    let rest = name.get(folder.len()..)?;
+    if !name[..folder.len()].eq_ignore_ascii_case(folder)
+        || !matches!(rest.first(), Some(b'/' | b'\\'))
+    {
         return None;
     }
 
@@ -581,7 +589,7 @@ pub(crate) fn picture_extension(name: &[u8], folder: &[u8]) -> Option<&'static s
 
     EXTENSIONS
         .into_iter()
-        .find(|known| known.as_bytes() == extension)
+        .find(|known| known.as_bytes().eq_ignore_ascii_case(extension))
 }
 
 pub const FTAB_LEN: usize = 485;
@@ -1639,6 +1647,23 @@ mod tests {
             picture_extension(b"xl/media/\xff\xfe.png", b"xl/media"),
             Some("png")
         );
+        // The folder and extension match case-insensitively, as the other
+        // workbook part paths do, and the extension is returned lowercased.
+        assert_eq!(
+            picture_extension(b"XL/Media/IMAGE1.PNG", b"xl/media"),
+            Some("png")
+        );
+        assert_eq!(
+            picture_extension(b"Pictures/1.JPG", b"Pictures"),
+            Some("jpg")
+        );
+        // A sibling folder whose name merely starts with the picture
+        // folder's name is not the picture folder.
+        assert_eq!(
+            picture_extension(b"xl/media2/image1.png", b"xl/media"),
+            None
+        );
+        assert_eq!(picture_extension(b"PicturesOld/1.png", b"Pictures"), None);
     }
 
     #[test]
