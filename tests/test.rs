@@ -762,6 +762,25 @@ fn test_xlsb_formula_choose() {
 }
 
 #[test]
+fn test_xlsb_formula_function_arguments() {
+    // Test that xlsb formulas with MMULT(), LENB() and CONVERT(), which are
+    // stored without their number of arguments, are read, and that the other
+    // formulas of the sheet are too.
+    let mut excel: Xlsb<_> = wb("formula_function_arguments.xlsb");
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    range_eq!(
+        formulas,
+        [
+            ["A1+A2"],
+            ["CONVERT(A1,\"m\",\"km\")"],
+            ["LENB(\"abc\")"],
+            ["SUM(MMULT(A1:B2,A1:B2))"],
+            ["A1*2"],
+        ]
+    );
+}
+
+#[test]
 fn test_xlsb_formula() {
     // Test that worksheet formulas are read from every sheet of an xlsb file
     // and that a formula using a defined name is read as written.
@@ -2427,6 +2446,24 @@ fn test_xls_formula_ptg_mem_tokens() {
     range_eq!(
         formulas,
         [["A1:C3 B1:B3"], ["SUM((A1,B2))"], ["SUM(A1:A3 A2:C2)"],]
+    );
+}
+
+#[test]
+fn test_xls_formula_function_arguments() {
+    // Test that xls formulas with MMULT() and LENB(), which are stored without
+    // their number of arguments, are read.
+    let mut excel: Xls<_> = wb("formula_function_arguments.xls");
+    let formulas = excel.worksheet_formula("Sheet1").unwrap();
+    range_eq!(
+        formulas,
+        [
+            ["A1+A2"],
+            ["A2*3"],
+            ["LENB(\"abc\")"],
+            ["SUM(MMULT(A1:B2,A1:B2))"],
+            ["A1*2"],
+        ]
     );
 }
 
