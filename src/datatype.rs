@@ -827,6 +827,10 @@ fn parse_duration_iso(value: &str) -> Option<chrono::Duration> {
         None => (false, value),
     };
     let value = value.strip_prefix('P')?;
+    // A duration needs a component, and a time or fraction cannot be empty.
+    if value.is_empty() || value.ends_with('T') || value.ends_with(".S") {
+        return None;
+    }
     let (days, mut time) = value.split_once('T').unwrap_or((value, ""));
 
     let mut seconds: i64 = 0;
@@ -1537,6 +1541,13 @@ mod date_tests {
             ("PT00H00M01.5S", Some(Duration::milliseconds(1_500))),
             ("P2DT1H", Some(Duration::hours(49))),
             ("PT90M", Some(Duration::minutes(90))),
+            ("P0D", Some(Duration::zero())),
+            ("PT0S", Some(Duration::zero())),
+            ("P", None),
+            ("PT", None),
+            ("-P", None),
+            ("P1DT", None),
+            ("PT1.S", None),
             ("P1M", None),
             ("PT1X", None),
             ("10:00:00", None),
