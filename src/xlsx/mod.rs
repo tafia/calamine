@@ -3433,8 +3433,9 @@ fn item_tag(e: &BytesStart) -> Option<Tag> {
     }
 }
 
-fn item_value(e: &BytesStart) -> Result<Value, quick_xml::events::attributes::AttrError> {
-    Ok(e.raw_attr("v")?.map(Box::from))
+fn item_value(e: &BytesStart) -> Result<Value, XlsxError> {
+    let value = e.raw_attr("v")?.map(decode_attr).transpose()?;
+    Ok(value.map(String::into_boxed_str))
 }
 
 // Get the target location of the pivot table's pivot cache definitions.
@@ -3646,9 +3647,9 @@ fn parse_item(item: &(Tag, Value)) -> Data {
     };
     match item.0 {
         Tag::M => Data::Empty,
-        Tag::S => Data::String(val.to_string()),
+        Tag::S => Data::String(unescape_xml(val).into_owned()),
         Tag::N => {
-            if val.contains('.') {
+            if val.contains(['.', 'e', 'E']) {
                 match str_to_f64(val) {
                     Some(val) => Data::Float(val),
                     None => Data::Error(CellErrorType::GettingData),
@@ -3671,7 +3672,10 @@ fn parse_item(item: &(Tag, Value)) -> Data {
                 }
             }
         }
-        Tag::E => Data::Error(CellErrorType::Ref),
+        Tag::E => Data::Error(
+            val.parse()
+                .unwrap_or_else(|_| CellErrorType::Other(val.to_string())),
+        ),
     }
 }
 
@@ -3978,7 +3982,7 @@ impl<'a, RS: Read + Seek + 'a> Iterator for PivotCacheIter<'a, RS> {
                     if let Some(tag) = item_tag(&e) {
                         let value = match item_value(&e) {
                             Ok(value) => value,
-                            Err(e) => return Some(Err(e.into())),
+                            Err(e) => return Some(Err(e)),
                         };
                         row.push(parse_item(&(tag, value)));
                         col_number += 1;
