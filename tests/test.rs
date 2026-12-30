@@ -6454,6 +6454,23 @@ fn test_all_range_new_end_column_before_start() {
 }
 
 #[test]
+fn test_all_range_set_value_below_last_row() {
+    // Test that setting a value below the last row of a range grows it by the
+    // missing rows only, without adding an extra row.
+    let mut range = Range::<Data>::new((0, 0), (1, 1));
+    range.set_value((3, 0), Data::Int(42));
+
+    assert_eq!(range.end(), Some((3, 1)));
+    assert_eq!(range.get_size(), (4, 2));
+    assert_eq!(range.rows().count(), 4);
+    assert_eq!(range.cells().count(), 8);
+    assert_eq!(
+        range.rows().next_back(),
+        Some(&[Data::Int(42), Data::Empty][..])
+    );
+}
+
+#[test]
 fn test_all_range_into_rows() {
     // Test that empty ranges yield no rows and offset ranges move cells
     // in row order without cloning. See issue #173.
