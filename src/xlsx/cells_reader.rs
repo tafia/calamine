@@ -849,8 +849,7 @@ fn read_v<'s>(
             }
             // Convert the index string to an integer while ignoring any whitespace padding.
             let idx = atoi_simd::parse::<usize, true, false>(v.as_bytes())
-                .or_else(|_| atoi_simd::parse::<usize, true, false>(v.trim_ascii().as_bytes()))
-                .unwrap_or(0);
+                .or_else(|_| v.trim_ascii().parse::<usize>())?;
             ctx.strings
                 .get(idx)
                 .map(|s| DataRef::SharedString(s))
@@ -968,5 +967,62 @@ mod tests {
                 "{value:?}"
             );
         }
+    }
+
+    // Test that shared string cell values preserve empty values, whitespace
+    // padding, index zero and valid non-zero indices, and return a parse error
+    // without echoing the cell content for non-empty invalid indices. See
+    // issue #921.
+    #[test]
+    fn test_read_shared_string_cell_values() {
+        let strings = ["zero".to_string(), "one".to_string()];
+        let ctx = WorkbookContext {
+            strings: &strings,
+            formats: &[],
+            is_1904: false,
+        };
+
+        assert_eq!(read_v(&ctx, "", None, Some("s")).unwrap(), DataRef::Empty);
+
+        for (value, expected) in [
+            ("0", "zero"),
+            (" 0 ", "zero"),
+            ("\t0\r\n", "zero"),
+            ("1", "one"),
+            (" 1 ", "one"),
+        ] {
+            assert_eq!(
+                read_v(&ctx, value, None, Some("s")).unwrap(),
+                DataRef::SharedString(expected),
+                "{value:?}"
+            );
+        }
+
+        for (value, expected_kind) in [
+            ("oops", std::num::IntErrorKind::InvalidDigit),
+            (" oops ", std::num::IntErrorKind::InvalidDigit),
+            ("-1", std::num::IntErrorKind::InvalidDigit),
+            ("1.5", std::num::IntErrorKind::InvalidDigit),
+            ("   ", std::num::IntErrorKind::Empty),
+            (
+                "99999999999999999999999999999999",
+                std::num::IntErrorKind::PosOverflow,
+            ),
+        ] {
+            let err = read_v(&ctx, value, None, Some("s")).unwrap_err();
+            let XlsxError::ParseInt(parse_err) = &err else {
+                panic!("expected ParseInt for {value:?}, got {err:?}");
+            };
+            assert_eq!(parse_err.kind(), &expected_kind, "{value:?}");
+            assert!(!err.to_string().contains(value), "{value:?}: {err}");
+            assert!(!format!("{err:?}").contains(value), "{value:?}: {err:?}");
+        }
+
+        assert!(matches!(
+            read_v(&ctx, "2", None, Some("s")),
+            Err(XlsxError::Unexpected(
+                "Cell string index not found in shared strings table"
+            ))
+        ));
     }
 }
