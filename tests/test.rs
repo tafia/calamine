@@ -2888,6 +2888,71 @@ fn test_ods_sheets_metadata() {
 }
 
 #[test]
+fn test_all_active_sheet() {
+    // Test that the active sheet metadata is exposed across xlsx, xlsb, xls,
+    // ods, and auto readers, including chartsheets, defaulted activeTab, and
+    // workbooks without view metadata. See issue #898.
+    let expected_sheet1 = Sheet {
+        name: "Sheet1".to_string(),
+        typ: SheetType::WorkSheet,
+        visible: SheetVisible::Visible,
+    };
+
+    let xlsx: Xlsx<_> = wb("issues.xlsx");
+    assert_eq!(xlsx.active_sheet(), Some(&expected_sheet1));
+
+    let xlsb: Xlsb<_> = wb("issues.xlsb");
+    assert_eq!(xlsb.active_sheet(), Some(&expected_sheet1));
+
+    let xls: Xls<_> = wb("issues.xls");
+    assert_eq!(xls.active_sheet(), Some(&expected_sheet1));
+
+    // Active sheet can be a chartsheet.
+    let chart_xlsx: Xlsx<_> = wb("chart_sheet_range.xlsx");
+    assert_eq!(
+        chart_xlsx.active_sheet(),
+        Some(&Sheet {
+            name: "Chart1".to_string(),
+            typ: SheetType::ChartSheet,
+            visible: SheetVisible::Visible,
+        })
+    );
+
+    // Omitted `activeTab` on `workbookView` defaults to the first sheet.
+    let default_tab_xlsx: Xlsx<_> = wb("any_sheets.xlsx");
+    assert_eq!(
+        default_tab_xlsx.active_sheet(),
+        Some(&Sheet {
+            name: "Visible".to_string(),
+            typ: SheetType::WorkSheet,
+            visible: SheetVisible::Visible,
+        })
+    );
+
+    // Workbook without `bookViews` returns `None`.
+    let no_view_xlsx: Xlsx<_> = wb("temperature.xlsx");
+    assert_eq!(no_view_xlsx.active_sheet(), None);
+
+    // ODS reads `ActiveTable` from `settings.xml`, and returns `None` when absent.
+    let ods: Ods<_> = wb("sheet_names_order.ods");
+    assert_eq!(
+        ods.active_sheet(),
+        Some(&Sheet {
+            name: "Sheet8".to_string(),
+            typ: SheetType::WorkSheet,
+            visible: SheetVisible::Visible,
+        })
+    );
+    let no_settings_ods: Ods<_> = wb("issues.ods");
+    assert_eq!(no_settings_ods.active_sheet(), None);
+
+    // Auto reader (`Sheets`) delegates through `Reader::metadata`.
+    let auto_path = format!("{}/tests/issues.xlsx", env!("CARGO_MANIFEST_DIR"));
+    let auto_wb = open_workbook_auto(&auto_path).unwrap();
+    assert_eq!(auto_wb.active_sheet(), Some(&expected_sheet1));
+}
+
+#[test]
 fn test_xls_worksheets_in_workbook_order() {
     // Test that worksheets() returns the sheets of an xls file in the order of
     // the workbook, like sheet_names(), and not sorted by name.

@@ -247,15 +247,20 @@ where
         let pictures = read_pictures(&mut zip)?;
 
         let meta_xml = read_meta_xml(&mut zip);
+        let active_sheet_name = read_active_sheet_name(&mut zip);
 
         let Content {
             sheets,
             sheets_metadata,
             defined_names,
         } = parse_content(zip)?;
+        let active_sheet = active_sheet_name
+            .as_deref()
+            .and_then(|name| sheets_metadata.iter().position(|s| s.name == name));
         let metadata = Metadata {
             sheets: sheets_metadata,
             names: defined_names,
+            active_sheet,
         };
 
         Ok(Ods {
@@ -1010,6 +1015,67 @@ fn read_meta_text(reader: &mut XmlReader<&[u8]>, start: &BytesStart) -> Result<S
         }
     }
     Ok(value)
+}
+
+/// Read the active sheet name (`ActiveTable`) from `settings.xml`, if present.
+///
+/// The view settings do not affect the rest of the workbook, so a missing,
+/// oversized, or unreadable `settings.xml` part is ignored.
+fn read_active_sheet_name<RS: Read + Seek>(zip: &mut ZipArchive<RS>) -> Option<String> {
+    let mut f = match zip_entry_by_name(zip, "settings.xml") {
+        Ok(f) => f,
+        Err(ZipError::FileNotFound) => return None,
+        Err(e) => {
+            warn!("ignoring view settings, 'settings.xml' could not be read: {e}");
+            return None;
+        }
+    };
+
+    let mut xml_bytes = Vec::new();
+    match f
+        .by_ref()
+        .take(MAX_META_XML_SIZE + 1)
+        .read_to_end(&mut xml_bytes)
+    {
+        Ok(len) if len as u64 > MAX_META_XML_SIZE => {
+            warn!(
+                "ignoring view settings, 'settings.xml' is larger than {MAX_META_XML_SIZE} bytes"
+            );
+            return None;
+        }
+        Ok(_) => {}
+        Err(e) => {
+            warn!("ignoring view settings, 'settings.xml' could not be read: {e}");
+            return None;
+        }
+    }
+
+    let mut reader = XmlReader::from_reader(&xml_bytes[..]);
+    let config = reader.config_mut();
+    config.check_end_names = false;
+    config.trim_text(false);
+    config.check_comments = false;
+    config.expand_empty_elements = true;
+
+    let mut buf = Vec::with_capacity(256);
+    loop {
+        buf.clear();
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) if e.name().as_ref() == "config:config-item" => {
+                if e.raw_attr("config:name").ok().flatten() == Some("ActiveTable") {
+                    if let Ok(name) = read_meta_text(&mut reader, &e) {
+                        if !name.is_empty() {
+                            return Some(name);
+                        }
+                    }
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => (),
+        }
+    }
+
+    None
 }
 
 // Read pictures.

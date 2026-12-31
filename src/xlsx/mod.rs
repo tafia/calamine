@@ -636,6 +636,7 @@ impl<RS: Read + Seek> Xlsx<RS> {
             Some(x) => x?,
         };
         let mut defined_names = Vec::new();
+        let mut seen_workbook_view = false;
         let mut buf = Vec::with_capacity(1024);
         let mut val_buf = Vec::with_capacity(1024);
         loop {
@@ -699,6 +700,17 @@ impl<RS: Read + Seek> Xlsx<RS> {
                         visible,
                     });
                     self.sheets.push((name, path));
+                }
+                Ok(Event::Start(e))
+                    if !seen_workbook_view && e.local_name().as_ref() == "workbookView" =>
+                {
+                    seen_workbook_view = true;
+                    // ECMA-376 Part 1, 18.2.28: `activeTab` is a 0-based sheet
+                    // index that defaults to 0 when omitted on `workbookView`.
+                    self.metadata.active_sheet = match e.raw_attr("activeTab")? {
+                        Some(v) => v.parse::<usize>().ok(),
+                        None => Some(0),
+                    };
                 }
                 Ok(Event::Start(e)) if e.local_name().as_ref() == "workbookPr" => {
                     // Set the 1904 date flag, if present. The attribute is

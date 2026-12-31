@@ -443,6 +443,14 @@ impl<RS: Read + Seek> Xlsb<RS> {
                     check_record_len("BrtWbProp record length", len, 1)?;
                     self.is_1904 = &buf[0] & 0x1 != 0;
                 } // BrtWbProp
+                0x009E => {
+                    // BrtBookView (MS-XLSB 2.4.305): `itabCur` is a 0-based
+                    // sheet index at byte offset 24..28.
+                    let len = iter.fill_buffer(&mut buf)?;
+                    if self.metadata.active_sheet.is_none() && len >= 28 {
+                        self.metadata.active_sheet = Some(read_u32(&buf[24..28]) as usize);
+                    }
+                }
                 0x009C => {
                     // BrtBundleSh
                     let len = iter.fill_buffer(&mut buf)?;
