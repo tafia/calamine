@@ -110,6 +110,15 @@ pub enum XlsError {
         /// Maximum allowed cells.
         max: usize,
     },
+
+    /// Decoded formula text exceeds maximum byte count.
+    FormulaLimitExceeded {
+        /// Number of formula bytes requested.
+        requested: usize,
+
+        /// Maximum allowed formula bytes.
+        max: usize,
+    },
 }
 
 from_err!(std::io::Error, XlsError, Io);
@@ -142,6 +151,12 @@ impl std::fmt::Display for XlsError {
                 write!(
                     f,
                     "Cell limit exceeded ({requested} cells requested, max {max})"
+                )
+            }
+            XlsError::FormulaLimitExceeded { requested, max } => {
+                write!(
+                    f,
+                    "Formula limit exceeded ({requested} bytes requested, max {max})"
                 )
             }
             XlsError::Io(e) => write!(f, "I/O error: {e}"),
@@ -196,6 +211,10 @@ fn cfb_err(e: std::io::Error) -> XlsError {
     }
 }
 
+/// Default maximum total bytes of decoded formula text in a workbook, used by
+/// [`XlsOptions::max_formula_bytes`].
+pub const MAX_FORMULA_BYTES: usize = 256 * 1024 * 1024;
+
 /// Options to perform specialized parsing.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -209,16 +228,31 @@ pub struct XlsOptions {
     ///
     /// [code page]: https://docs.microsoft.com/en-us/windows/win32/intl/code-page-identifiers
     pub force_codepage: Option<u16>,
+
     /// Row to use as header
     pub header_row: HeaderRow,
+
     /// Maximum number of cells in the worksheet and formula ranges of all the
-    /// sheets, including empty cells in each range. Defaults to [`MAX_CELLS`].
+    /// sheets, including empty cells in each range.
     ///
-    /// `Xls` reads every sheet when the file is opened, so a small file with
-    /// cells far apart on several sheets could otherwise use a large amount of
-    /// memory. Opening a workbook with more cells returns
-    /// [`XlsError::CellLimitExceeded`].
+    /// All the sheets are read when the workbook is opened, so a small file
+    /// with cells far apart on several sheets can use a lot of memory. Setting
+    /// this field limits the total number of cells that are read. Opening a
+    /// workbook with more cells returns [`XlsError::CellLimitExceeded`].
+    ///
+    /// Defaults to [`MAX_CELLS`].
     pub max_cells: usize,
+
+    /// Maximum total bytes of decoded formula text in the workbook.
+    ///
+    /// Formulas are read when the workbook is opened, so a workbook with many
+    /// formula cells can use a lot of memory. Setting this field limits the
+    /// total length of the formula text of the cells, including shared and
+    /// array formulas that are expanded for each cell. Opening a workbook with
+    /// more formula text returns [`XlsError::FormulaLimitExceeded`].
+    ///
+    /// Defaults to [`MAX_FORMULA_BYTES`].
+    pub max_formula_bytes: usize,
 }
 
 impl Default for XlsOptions {
@@ -227,6 +261,7 @@ impl Default for XlsOptions {
             force_codepage: None,
             header_row: HeaderRow::default(),
             max_cells: MAX_CELLS,
+            max_formula_bytes: MAX_FORMULA_BYTES,
         }
     }
 }
@@ -743,6 +778,7 @@ impl<RS: Read + Seek> Xls<RS> {
 
         let mut sheets = BTreeMap::new();
         let mut total_cells = 0usize;
+        let mut total_formula_bytes = 0usize;
         for (pos, name) in sheet_names {
             // The sheet offset comes from the file and can point past the end
             // of the workbook stream.
@@ -852,6 +888,11 @@ impl<RS: Read + Seek> Xls<RS> {
                                      for cell ({row}, {col}): {e:?}"
                                 )
                             });
+                            check_formula_bytes(
+                                &mut total_formula_bytes,
+                                fmla.len(),
+                                self.options.max_formula_bytes,
+                            )?;
                             formulas.push(Cell::new(fmla_pos, fmla));
                         }
                     }
@@ -894,7 +935,14 @@ impl<RS: Read + Seek> Xls<RS> {
                     biff,
                     pos,
                 ) {
-                    Ok(f) => formulas[index] = Cell::new(pos, f),
+                    Ok(f) => {
+                        check_formula_bytes(
+                            &mut total_formula_bytes,
+                            f.len(),
+                            self.options.max_formula_bytes,
+                        )?;
+                        formulas[index] = Cell::new(pos, f);
+                    }
                     Err(e) => debug!("{e}"),
                 }
             }
@@ -936,6 +984,19 @@ impl<RS: Read + Seek> Xls<RS> {
 
         Ok(())
     }
+}
+
+/// Add `len` to the running total of decoded formula bytes and return an error
+/// if the total is over `max`.
+fn check_formula_bytes(total: &mut usize, len: usize, max: usize) -> Result<(), XlsError> {
+    *total = total.saturating_add(len);
+    if *total > max {
+        return Err(XlsError::FormulaLimitExceeded {
+            requested: *total,
+            max,
+        });
+    }
+    Ok(())
 }
 
 /// <https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/4d6a3d1e-d7c5-405f-bbae-d01e9cb79366>
