@@ -121,11 +121,30 @@ pub enum OdsError {
     },
 }
 
-/// Ods reader options
-#[derive(Debug, Default)]
+/// Options to perform specialized parsing.
+#[derive(Debug, Clone)]
 #[non_exhaustive]
-struct OdsOptions {
+pub struct OdsOptions {
+    /// Row to use as header.
     pub header_row: HeaderRow,
+    /// Maximum number of cells in the worksheet and formula ranges of all the
+    /// sheets, including empty cells in each range and empty cells to the left
+    /// of the data in each row. Defaults to [`MAX_CELLS`].
+    ///
+    /// `Ods` reads every sheet when the file is opened, so a small file with
+    /// repeated rows or columns across several sheets could otherwise use a
+    /// large amount of memory. Opening a workbook with more cells returns
+    /// [`OdsError::CellLimitExceeded`].
+    pub max_cells: usize,
+}
+
+impl Default for OdsOptions {
+    fn default() -> Self {
+        OdsOptions {
+            header_row: HeaderRow::default(),
+            max_cells: MAX_CELLS,
+        }
+    }
 }
 
 from_err!(std::io::Error, OdsError, Io);
@@ -219,13 +238,23 @@ impl<RS> Ods<RS> {
     }
 }
 
-impl<RS> Reader<RS> for Ods<RS>
-where
-    RS: Read + Seek,
-{
-    type Error = OdsError;
-
-    fn new(reader: RS) -> Result<Self, OdsError> {
+impl<RS: Read + Seek> Ods<RS> {
+    /// Creates a new instance using `OdsOptions` to inform parsing.
+    ///
+    /// ```
+    /// use calamine::{Ods, OdsOptions};
+    /// # use std::io::Cursor;
+    /// # const BYTES: &[u8] = b"";
+    ///
+    /// # fn run() -> Result<Ods<Cursor<&'static [u8]>>, calamine::OdsError> {
+    /// # let reader = std::io::Cursor::new(BYTES);
+    /// let mut options = OdsOptions::default();
+    /// // ...set options...
+    /// let workbook = Ods::new_with_options(reader, options)?;
+    /// # Ok(workbook) }
+    /// # fn main() { assert!(run().is_err()); }
+    /// ```
+    pub fn new_with_options(reader: RS, options: OdsOptions) -> Result<Self, OdsError> {
         let mut zip = ZipArchive::new(reader)?;
 
         // check mimetype
@@ -252,7 +281,7 @@ where
             sheets,
             sheets_metadata,
             defined_names,
-        } = parse_content(zip)?;
+        } = parse_content(zip, options.max_cells)?;
         let metadata = Metadata {
             sheets: sheets_metadata,
             names: defined_names,
@@ -265,8 +294,19 @@ where
             #[cfg(feature = "picture")]
             pictures,
             meta_xml,
-            options: OdsOptions::default(),
+            options,
         })
+    }
+}
+
+impl<RS> Reader<RS> for Ods<RS>
+where
+    RS: Read + Seek,
+{
+    type Error = OdsError;
+
+    fn new(reader: RS) -> Result<Self, OdsError> {
+        Self::new_with_options(reader, OdsOptions::default())
     }
 
     fn with_header_row(&mut self, header_row: HeaderRow) -> &mut Self {
@@ -383,7 +423,10 @@ fn check_for_password_protected<RS: Read + Seek>(zip: &mut ZipArchive<RS>) -> Re
 }
 
 /// Parses content.xml and store the result in `self.content`
-fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, OdsError> {
+fn parse_content<RS: Read + Seek>(
+    mut zip: ZipArchive<RS>,
+    max_cells: usize,
+) -> Result<Content, OdsError> {
     let mut reader = match zip_entry_by_name(&mut zip, "content.xml") {
         Ok(f) => {
             let mut r = XmlReader::from_reader(BufReader::new(f));
@@ -403,6 +446,7 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
     let mut sheets_metadata = Vec::new();
     let mut styles = HashMap::new();
     let mut style_name: Option<String> = None;
+    let mut total_cells = 0usize;
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) if e.name() == QName("style:style") => {
@@ -434,7 +478,7 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
                     .unwrap_or(SheetVisible::Visible);
                 if let Some(v) = e.raw_attr("table:name")? {
                     let name = decode_attr(v)?;
-                    let (range, formulas) = read_table(&mut reader)?;
+                    let (range, formulas) = read_table(&mut reader, &mut total_cells, max_cells)?;
                     sheets_metadata.push(Sheet {
                         name: name.clone(),
                         typ: SheetType::WorkSheet,
@@ -459,7 +503,11 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
     })
 }
 
-fn read_table<RS>(reader: &mut OdsReader<'_, RS>) -> Result<(Range<Data>, Range<String>), OdsError>
+fn read_table<RS>(
+    reader: &mut OdsReader<'_, RS>,
+    total_cells: &mut usize,
+    max_cells: usize,
+) -> Result<(Range<Data>, Range<String>), OdsError>
 where
     RS: Read + Seek,
 {
@@ -496,6 +544,8 @@ where
                     &mut cell_buf,
                     &mut cells,
                     &mut formulas,
+                    *total_cells,
+                    max_cells,
                 )?;
                 cols.push(cells.len());
                 rows_repeats.push(capped_repeats);
@@ -507,10 +557,11 @@ where
         }
         buf.clear();
     }
-    Ok((
-        get_range(cells, &cols, &rows_repeats)?,
-        get_range(formulas, &cols, &rows_repeats)?,
-    ))
+    let range = get_range(cells, &cols, &rows_repeats, *total_cells, max_cells)?;
+    *total_cells = total_cells.saturating_add(range.inner.len());
+    let formulas = get_range(formulas, &cols, &rows_repeats, *total_cells, max_cells)?;
+    *total_cells = total_cells.saturating_add(formulas.inner.len());
+    Ok((range, formulas))
 }
 
 fn is_empty_row<T: Default + Clone + PartialEq>(row: &[T]) -> bool {
@@ -521,6 +572,8 @@ fn get_range<T: Default + Clone + PartialEq>(
     mut cells: Vec<T>,
     cols: &[usize],
     rows_repeats: &[usize],
+    total_cells: usize,
+    max_cells: usize,
 ) -> Result<Range<T>, OdsError> {
     // find smallest area with non empty Cells
     let mut row_min = None;
@@ -555,9 +608,10 @@ fn get_range<T: Default + Clone + PartialEq>(
 
     // rebuild cells into its smallest non empty area
     let row_width = col_max + 1 - col_min;
-    let cells_len = (row_max + 1 - row_min) * row_width;
+    let cells_len = (row_max + 1 - row_min).saturating_mul(row_width);
     {
-        let mut new_cells = Vec::with_capacity(cells_len.min(MAX_CELLS));
+        let remaining = max_cells.saturating_sub(total_cells);
+        let mut new_cells = Vec::with_capacity(cells_len.min(remaining));
         let empty_cells = vec![T::default(); col_max + 1];
         let mut empty_row_repeats = 0_usize;
         let mut consecutive_empty_rows = 0_usize;
@@ -577,12 +631,15 @@ fn get_range<T: Default + Clone + PartialEq>(
             }
 
             if empty_row_repeats > 0 {
-                // Check if expanding empty rows would exceed MAX_CELLS
+                // Check if expanding empty rows would exceed max_cells.
                 let cells_to_add = empty_row_repeats.saturating_mul(row_width);
-                if new_cells.len().saturating_add(cells_to_add) > MAX_CELLS {
+                let requested = total_cells
+                    .saturating_add(new_cells.len())
+                    .saturating_add(cells_to_add);
+                if requested > max_cells {
                     return Err(OdsError::CellLimitExceeded {
-                        requested: new_cells.len().saturating_add(cells_to_add),
-                        max: MAX_CELLS,
+                        requested,
+                        max: max_cells,
                     });
                 }
                 row_max = row_max + empty_row_repeats - consecutive_empty_rows;
@@ -597,12 +654,15 @@ fn get_range<T: Default + Clone + PartialEq>(
                 row_max = row_max + row_repeats - 1;
             }
 
-            // Check if expanding this row would exceed MAX_CELLS
+            // Check if expanding this row would exceed max_cells.
             let cells_to_add = row_repeats.saturating_mul(row_width);
-            if new_cells.len().saturating_add(cells_to_add) > MAX_CELLS {
+            let requested = total_cells
+                .saturating_add(new_cells.len())
+                .saturating_add(cells_to_add);
+            if requested > max_cells {
                 return Err(OdsError::CellLimitExceeded {
-                    requested: new_cells.len().saturating_add(cells_to_add),
-                    max: MAX_CELLS,
+                    requested,
+                    max: max_cells,
                 });
             }
 
@@ -638,6 +698,8 @@ fn read_row<RS>(
     cell_buf: &mut Vec<u8>,
     cells: &mut Vec<Data>,
     formulas: &mut Vec<String>,
+    total_cells: usize,
+    max_cells: usize,
 ) -> Result<(), OdsError>
 where
     RS: Read + Seek,
@@ -668,6 +730,16 @@ where
                     );
                 }
 
+                let requested = total_cells
+                    .saturating_add(cells.len())
+                    .saturating_add(capped_empty);
+                if requested > max_cells {
+                    return Err(OdsError::CellLimitExceeded {
+                        requested,
+                        max: max_cells,
+                    });
+                }
+
                 for _ in 0..capped_empty {
                     cells.push(Data::Empty);
                     formulas.push("".to_string());
@@ -687,6 +759,15 @@ where
                 if value.is_empty() && formula.is_empty() {
                     empty_col_repeats = capped_repeats;
                 } else {
+                    let requested = total_cells
+                        .saturating_add(cells.len())
+                        .saturating_add(capped_repeats);
+                    if requested > max_cells {
+                        return Err(OdsError::CellLimitExceeded {
+                            requested,
+                            max: max_cells,
+                        });
+                    }
                     for _ in 0..capped_repeats {
                         cells.push(value.clone());
                         formulas.push(formula.clone());
@@ -1033,5 +1114,50 @@ fn read_pictures<RS: Read + Seek>(
         Ok(None)
     } else {
         Ok(Some(pics))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ods_get_range_respects_total_cells_and_max_cells() {
+        // Test that get_range enforces max_cells including prior total_cells
+        // across both repeated empty rows and repeated data rows. See issue #913.
+        let cells = vec![
+            Data::Int(1),
+            Data::Int(2),
+            Data::Empty,
+            Data::Empty,
+            Data::Int(3),
+            Data::Int(4),
+        ];
+        let cols = [0, 2, 4, 6];
+        let rows_repeats = [1, 3, 1]; // 1 data row + 3 empty rows + 1 data row = 10 cells
+
+        // Exceeds limit while expanding the repeated empty rows (5 + 2 + 6 = 13 > 12).
+        let err = get_range(cells.clone(), &cols, &rows_repeats, 5, 12).unwrap_err();
+        assert!(matches!(
+            err,
+            OdsError::CellLimitExceeded {
+                requested: 13,
+                max: 12
+            }
+        ));
+
+        // Exceeds limit on the final data row (5 + 8 + 2 = 15 > 14).
+        let err = get_range(cells.clone(), &cols, &rows_repeats, 5, 14).unwrap_err();
+        assert!(matches!(
+            err,
+            OdsError::CellLimitExceeded {
+                requested: 15,
+                max: 14
+            }
+        ));
+
+        // Succeeds at the exact limit (5 + 10 = 15).
+        let range = get_range(cells, &cols, &rows_repeats, 5, 15).unwrap();
+        assert_eq!(range.get_size(), (5, 2));
     }
 }
