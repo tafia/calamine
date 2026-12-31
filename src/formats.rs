@@ -41,6 +41,7 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
         } else {
             a_run = 0;
         }
+        let general_len = general_name_len(&format[i..]);
         match (s, escaped, is_quote, ap, brackets) {
             (_, true, ..) => escaped = false, // if escaped, ignore
             // Inside quotes every char is literal text, including `\`, `_` and `*`.
@@ -64,8 +65,8 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
                 0,
             ) => return CellFormat::DateTime,
             // `General` is the general number format, not the `g` era name.
-            ('g' | 'G', _, _, _, 0) if general_name_len(&format[i..]) > 0 => {
-                skip = general_name_len(&format[i..]) - 1;
+            ('g' | 'G', _, _, _, 0) if general_len > 0 => {
+                skip = general_len - 1;
             }
             // `e` is the era year and `g` the era name, but an unescaped `E+`
             // or `E-` is scientific notation.
