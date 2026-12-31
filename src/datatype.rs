@@ -1189,7 +1189,7 @@ impl ExcelDateTime {
     #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     pub fn as_duration(&self) -> Option<chrono::Duration> {
         let ms = self.value * MS_MULTIPLIER;
-        Some(chrono::Duration::milliseconds(ms.round() as i64))
+        chrono::Duration::try_milliseconds(ms.round() as i64)
     }
 
     /// Convert the Excel datetime into a [`chrono::NaiveDateTime`].
@@ -1245,7 +1245,7 @@ impl ExcelDateTime {
         };
         let f = if f >= 60.0 { f } else { f + 1.0 };
         let ms = f * MS_MULTIPLIER;
-        let excel_duration = chrono::Duration::milliseconds(ms.round() as i64);
+        let excel_duration = chrono::Duration::try_milliseconds(ms.round() as i64)?;
         excel_epoch.checked_add_signed(excel_duration)
     }
 
@@ -1563,6 +1563,19 @@ mod date_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "chrono")]
+    #[test]
+    fn test_all_out_of_range_serial_values_return_none() {
+        // Test that a serial value outside the range of chrono returns None
+        // instead of panicking. See issue #916.
+        for value in [-1e300, f64::NEG_INFINITY, f64::MIN] {
+            let datetime = ExcelDateTime::new(value, ExcelDateTimeType::DateTime, false);
+            assert_eq!(datetime.as_datetime(), None, "serial {value}");
+            assert_eq!(datetime.as_duration(), None, "serial {value}");
+            assert_eq!(Data::Float(value).as_datetime(), None, "serial {value}");
+        }
+    }
 
     #[test]
     fn test_partial_eq() {
