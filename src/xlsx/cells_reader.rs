@@ -848,8 +848,24 @@ fn read_v<'s>(
                 return Ok(DataRef::Empty);
             }
             // Convert the index string to an integer while ignoring any whitespace padding.
-            let idx = atoi_simd::parse::<usize, true, false>(v.as_bytes())
-                .or_else(|_| v.trim_ascii().parse::<usize>())?;
+            let idx = match atoi_simd::parse::<usize, true, false>(v.as_bytes()) {
+                Ok(idx) => idx,
+                Err(_) => {
+                    let trimmed = v.trim_ascii();
+                    if trimmed.is_empty() {
+                        return Ok(DataRef::Empty);
+                    }
+                    match atoi_simd::parse::<usize, true, false>(trimmed.as_bytes()) {
+                        Ok(idx) => idx,
+                        Err(_) => {
+                            return Err(match trimmed.parse::<usize>() {
+                                Ok(_) => XlsxError::Unexpected("Invalid cell string index"),
+                                Err(err) => XlsxError::ParseInt(err),
+                            });
+                        }
+                    }
+                }
+            };
             ctx.strings
                 .get(idx)
                 .map(|s| DataRef::SharedString(s))
@@ -969,10 +985,10 @@ mod tests {
         }
     }
 
-    // Test that shared string cell values preserve empty values, whitespace
-    // padding, index zero and valid non-zero indices, and return a parse error
-    // without echoing the cell content for non-empty invalid indices. See
-    // issue #921.
+    // Test that shared string cell values treat empty and whitespace-only
+    // values as empty, accept whitespace-padded zero and valid non-zero
+    // indices, and return an error without echoing the cell content for
+    // non-empty invalid indices after trimming. See issue #921.
     #[test]
     fn test_read_shared_string_cell_values() {
         let strings = ["zero".to_string(), "one".to_string()];
@@ -982,7 +998,13 @@ mod tests {
             is_1904: false,
         };
 
-        assert_eq!(read_v(&ctx, "", None, Some("s")).unwrap(), DataRef::Empty);
+        for value in ["", "   ", "\t\r\n"] {
+            assert_eq!(
+                read_v(&ctx, value, None, Some("s")).unwrap(),
+                DataRef::Empty,
+                "{value:?}"
+            );
+        }
 
         for (value, expected) in [
             ("0", "zero"),
@@ -998,12 +1020,21 @@ mod tests {
             );
         }
 
+        for value in ["+0", "+1", " +1 "] {
+            let err = read_v(&ctx, value, None, Some("s")).unwrap_err();
+            assert!(
+                matches!(err, XlsxError::Unexpected("Invalid cell string index")),
+                "{value:?}: {err:?}"
+            );
+            assert!(!err.to_string().contains(value), "{value:?}: {err}");
+            assert!(!format!("{err:?}").contains(value), "{value:?}: {err:?}");
+        }
+
         for (value, expected_kind) in [
             ("oops", std::num::IntErrorKind::InvalidDigit),
             (" oops ", std::num::IntErrorKind::InvalidDigit),
             ("-1", std::num::IntErrorKind::InvalidDigit),
             ("1.5", std::num::IntErrorKind::InvalidDigit),
-            ("   ", std::num::IntErrorKind::Empty),
             (
                 "99999999999999999999999999999999",
                 std::num::IntErrorKind::PosOverflow,
