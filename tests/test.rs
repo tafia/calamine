@@ -5,10 +5,10 @@
 use calamine::vba::Reference;
 use calamine::Data::{Bool, DateTime, DateTimeIso, DurationIso, Empty, Error, Float, Int, String};
 use calamine::{
-    open_workbook, open_workbook_auto, BorderStyle, Color, DataRef, DataType, Dimensions,
-    ExcelDateTime, ExcelDateTimeType, HeaderRow, HorizontalAlignment, Ods, Range, Reader,
-    ReaderRef, Sheet, SheetType, SheetVisible, TextRotation, UnderlineStyle, VerticalAlignment,
-    Xls, XlsError, Xlsb, Xlsx, XlsxFormulaMetadata,
+    open_workbook, open_workbook_auto, BorderStyle, Color, DataRef, DataType, DateSystem,
+    Dimensions, ExcelDateTime, ExcelDateTimeType, HeaderRow, HorizontalAlignment, Ods, Range,
+    Reader, ReaderRef, Sheet, SheetType, SheetVisible, TextRotation, UnderlineStyle,
+    VerticalAlignment, Xls, XlsError, Xlsb, Xlsx, XlsxFormulaMetadata,
 };
 use calamine::{CellErrorType::*, Data};
 use std::fs::File;
@@ -1371,7 +1371,7 @@ fn test_xls_date() {
     // Test that dates and durations are read from an xls file with the 1900
     // epoch.
     let mut xls: Xls<_> = wb("date.xls");
-    assert!(!xls.has_1904_epoch());
+    assert_eq!(xls.date_system(), DateSystem::Default);
     let range = xls.worksheet_range_at(0).unwrap().unwrap();
 
     assert_eq!(
@@ -1409,7 +1409,7 @@ fn test_xls_date_1904() {
     // Test that dates and durations are read from an xls file with the 1904
     // epoch.
     let mut xls: Xls<_> = wb("date_1904.xls");
-    assert!(xls.has_1904_epoch());
+    assert_eq!(xls.date_system(), DateSystem::Date1904);
     let range = xls.worksheet_range_at(0).unwrap().unwrap();
 
     assert_eq!(
@@ -1447,7 +1447,7 @@ fn test_xlsx_date() {
     // Test that dates and durations are read from an xlsx file with the 1900
     // epoch.
     let mut xls: Xlsx<_> = wb("date.xlsx");
-    assert!(!xls.has_1904_epoch());
+    assert_eq!(xls.date_system(), DateSystem::Default);
     let range = xls.worksheet_range_at(0).unwrap().unwrap();
 
     assert_eq!(
@@ -1653,7 +1653,7 @@ fn test_xlsx_date_1904_extlst() {
     // name but carries no date1904 attribute) is still read on the 1904 epoch.
     // See issue #706.
     let xlsx: Xlsx<_> = wb("date_1904_extlst.xlsx");
-    assert!(xlsx.has_1904_epoch());
+    assert_eq!(xlsx.date_system(), DateSystem::Date1904);
 }
 
 #[test]
@@ -1661,7 +1661,7 @@ fn test_xlsx_date_1904() {
     // Test that dates and durations are read from an xlsx file with the 1904
     // epoch.
     let mut xls: Xlsx<_> = wb("date_1904.xlsx");
-    assert!(xls.has_1904_epoch());
+    assert_eq!(xls.date_system(), DateSystem::Date1904);
     let range = xls.worksheet_range_at(0).unwrap().unwrap();
 
     assert_eq!(
@@ -1787,11 +1787,42 @@ fn test_ods_date() {
 }
 
 #[test]
+fn test_ods_date_1904() {
+    // Test that the date system of an ods file is read from its null date, in
+    // a file saved by LibreOffice with the 1904 date option. See issue #784.
+    let ods: Ods<_> = wb("date_1904.ods");
+    assert_eq!(ods.date_system(), DateSystem::Date1904);
+
+    let ods: Ods<_> = wb("date.ods");
+    assert_eq!(ods.date_system(), DateSystem::Default);
+}
+
+#[test]
+fn test_all_date_system_auto() {
+    // Test that the date system of a workbook is returned for each file type
+    // when the type is only known at run time. See issue #784.
+    let test_files = [
+        ("date.xls", DateSystem::Default),
+        ("date_1904.xls", DateSystem::Date1904),
+        ("date.xlsx", DateSystem::Default),
+        ("date_1904.xlsx", DateSystem::Date1904),
+        ("date.xlsb", DateSystem::Default),
+        ("date_1904.xlsb", DateSystem::Date1904),
+        ("date.ods", DateSystem::Default),
+        ("date_1904.ods", DateSystem::Date1904),
+    ];
+    for (test_file, expected) in test_files {
+        let workbook = open_workbook_auto(test_path(test_file)).unwrap();
+        assert_eq!(workbook.date_system(), expected, "{test_file}");
+    }
+}
+
+#[test]
 fn test_xlsb_date() {
     // Test that dates and durations are read from an xlsb file with the 1900
     // epoch.
     let mut xls: Xlsb<_> = wb("date.xlsb");
-    assert!(!xls.has_1904_epoch());
+    assert_eq!(xls.date_system(), DateSystem::Default);
     let range = xls.worksheet_range_at(0).unwrap().unwrap();
 
     assert_eq!(
@@ -1869,7 +1900,7 @@ fn test_xlsb_date_1904() {
     // Test that dates and durations are read from an xlsb file with the 1904
     // epoch.
     let mut xls: Xlsb<_> = wb("date_1904.xlsb");
-    assert!(xls.has_1904_epoch());
+    assert_eq!(xls.date_system(), DateSystem::Date1904);
     let range = xls.worksheet_range_at(0).unwrap().unwrap();
 
     assert_eq!(

@@ -9,8 +9,8 @@ use crate::vba::VbaProject;
 #[cfg(feature = "picture")]
 use crate::Picture;
 use crate::{
-    open_workbook, open_workbook_from_rs, Data, DataRef, HeaderRow, Metadata, Ods, Range, Reader,
-    ReaderRef, StyleRange, WorkbookProperties, Xls, Xlsb, Xlsx,
+    open_workbook, open_workbook_from_rs, Data, DataRef, DateSystem, HeaderRow, Metadata, Ods,
+    Range, Reader, ReaderRef, StyleRange, WorkbookProperties, Xls, Xlsb, Xlsx,
 };
 
 use std::fs::File;
@@ -146,6 +146,15 @@ where
             Sheets::Xlsx(e) => e.metadata(),
             Sheets::Xlsb(e) => e.metadata(),
             Sheets::Ods(e) => e.metadata(),
+        }
+    }
+
+    fn date_system(&self) -> DateSystem {
+        match self {
+            Sheets::Xls(e) => e.date_system(),
+            Sheets::Xlsx(e) => e.date_system(),
+            Sheets::Xlsb(e) => e.date_system(),
+            Sheets::Ods(e) => e.date_system(),
         }
     }
 
