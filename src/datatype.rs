@@ -646,8 +646,9 @@ pub trait DataType {
     /// Excel serial datetimes and for numeric cells (whose value is
     /// interpreted as a serial datetime). For ISO 8601 string cells, as read
     /// from ODS files, it parses the string as a datetime, a time or a
-    /// duration. Returns `None` for other cell types or if the value can't
-    /// be converted.
+    /// duration. A time duration may omit components, which are then read as
+    /// zero, for example `PT9H30M` is 09:30:00. Returns `None` for other cell
+    /// types or if the value can't be converted.
     ///
     /// This method is only available when the `chrono` feature is enabled.
     ///
@@ -689,8 +690,11 @@ pub trait DataType {
                     .and_then(|s| chrono::NaiveTime::from_str(s).ok())
             })
         } else if self.is_duration_iso() {
-            self.get_duration_iso()
-                .and_then(|s| chrono::NaiveTime::parse_from_str(s, "PT%HH%MM%S%.fS").ok())
+            self.get_duration_iso().and_then(|s| {
+                chrono::NaiveTime::parse_from_str(s, "PT%HH%MM%S%.fS")
+                    .ok()
+                    .or_else(|| parse_partial_time_iso(s))
+            })
         } else {
             self.as_datetime().map(|dt| dt.time())
         }
@@ -805,6 +809,51 @@ pub trait DataType {
         }
         .flatten()
     }
+}
+
+/// Parses an ISO 8601 time duration that omits some of its components, such as
+/// `PT9H30M`, as a time of day. Omitted components are zero.
+#[cfg(feature = "chrono")]
+fn parse_partial_time_iso(value: &str) -> Option<chrono::NaiveTime> {
+    let mut rest = value.strip_prefix("PT")?;
+    if rest.is_empty() {
+        return None;
+    }
+
+    let mut components = ["0", "0", "0"];
+    let mut next = 0;
+    while !rest.is_empty() {
+        let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.')?;
+        let (number, tail) = rest.split_at(end);
+        let unit = tail.chars().next()?;
+        rest = &tail[unit.len_utf8()..];
+        let index = match unit {
+            'H' => 0,
+            'M' => 1,
+            'S' => 2,
+            _ => return None,
+        };
+        if index < next {
+            return None;
+        }
+        next = index + 1;
+
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        let valid = match number.split_once('.') {
+            Some((whole, fraction)) if unit == 'S' => digits(whole) && digits(fraction),
+            Some(_) => false,
+            None => digits(number),
+        };
+        if !valid {
+            return None;
+        }
+        components[index] = number;
+    }
+
+    // The complete form checks the range of each component.
+    let [hours, minutes, seconds] = components;
+    let complete = format!("PT{hours}H{minutes}M{seconds}S");
+    chrono::NaiveTime::parse_from_str(&complete, "PT%HH%MM%S%.fS").ok()
 }
 
 /// Parses an ISO 8601 duration as stored in the ODS `office:time-value`
@@ -1525,6 +1574,61 @@ mod date_tests {
                 NaiveTime::from_hms_opt(0, 0, 0).unwrap(),
             ))
         );
+    }
+
+    #[test]
+    fn test_ods_partial_iso_durations_as_time() {
+        // Test that time durations with omitted components convert to a time,
+        // and that durations outside a day or malformed ones do not. See issue #908.
+        use chrono::NaiveTime;
+
+        let valid = [
+            ("PT9H30M", NaiveTime::from_hms_opt(9, 30, 0)),
+            ("PT09H30M00S", NaiveTime::from_hms_opt(9, 30, 0)),
+            ("PT9H", NaiveTime::from_hms_opt(9, 0, 0)),
+            ("PT9H15S", NaiveTime::from_hms_opt(9, 0, 15)),
+            ("PT30M", NaiveTime::from_hms_opt(0, 30, 0)),
+            ("PT30M15S", NaiveTime::from_hms_opt(0, 30, 15)),
+            ("PT15.250S", NaiveTime::from_hms_milli_opt(0, 0, 15, 250)),
+            ("PT0S", NaiveTime::from_hms_opt(0, 0, 0)),
+            (
+                "PT23H59M59.5S",
+                NaiveTime::from_hms_milli_opt(23, 59, 59, 500),
+            ),
+        ];
+        for (value, expected) in valid {
+            assert_eq!(
+                Data::DurationIso(value.to_string()).as_time(),
+                expected,
+                "time {value}"
+            );
+        }
+
+        for value in [
+            "",
+            "P",
+            "PT",
+            "P0D",
+            "PT24H",
+            "PT36H30M",
+            "-PT01H30M",
+            "-PT30M",
+            "PT90M",
+            "PT1H61S",
+            "PT30M9H",
+            "PT9H9H",
+            "PT9H30",
+            "PTH",
+            "PT.5S",
+            "PT15.S",
+            "PT1.5H",
+            "PT+1H",
+            "PT9Hé",
+            "PT999999999999999999999H",
+        ] {
+            let data = Data::DurationIso(value.to_string());
+            assert_eq!(data.as_time(), None, "time {value}");
+        }
     }
 
     // Test that ISO durations of a day or more, and negative ones, convert to

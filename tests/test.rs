@@ -1787,6 +1787,40 @@ fn test_ods_date() {
 }
 
 #[test]
+fn test_ods_time_with_omitted_duration_components() {
+    // Test that ODS time values are converted by as_time() when some duration
+    // components are omitted. See issue #908.
+    let mut ods: Ods<_> = wb("ods_partial_times.ods");
+    let range = ods.worksheet_range_at(0).unwrap().unwrap();
+    assert_eq!(
+        range.get_value((0, 0)),
+        Some(&DurationIso("PT9H30M".to_string()))
+    );
+
+    #[cfg(feature = "chrono")]
+    {
+        use chrono::NaiveTime;
+
+        let expected = [
+            NaiveTime::from_hms_opt(9, 30, 0),
+            NaiveTime::from_hms_opt(9, 30, 0),
+            NaiveTime::from_hms_opt(9, 0, 0),
+            NaiveTime::from_hms_milli_opt(0, 30, 15, 500),
+            NaiveTime::from_hms_opt(0, 0, 0),
+            None,
+            None,
+        ];
+        for (col, time) in expected.iter().enumerate() {
+            assert_eq!(
+                range.get_value((0, col as u32)).unwrap().as_time(),
+                *time,
+                "column {col}"
+            );
+        }
+    }
+}
+
+#[test]
 fn test_xlsb_date() {
     // Test that dates and durations are read from an xlsb file with the 1900
     // epoch.
