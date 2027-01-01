@@ -11,6 +11,10 @@ pub enum CellFormat {
     TimeDelta,
 }
 
+/// The names of the `General` number format. Files can also contain the names
+/// that Excel displays in Chinese, Japanese and Korean.
+const GENERAL_NAMES: [&str; 4] = ["General", "G/通用格式", "G/標準", "G/표준"];
+
 /// Check excel number format is datetime
 pub fn detect_custom_number_format(format: &str) -> CellFormat {
     let mut escaped = false;
@@ -23,7 +27,7 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
     // day of the week.
     let mut a_run = 0u8;
     // Chars left of a `General` token, which isn't a date.
-    let mut skip = 0u8;
+    let mut skip = 0;
     for (i, s) in format.char_indices() {
         if skip > 0 {
             skip -= 1;
@@ -37,6 +41,12 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
         } else {
             a_run = 0;
         }
+        // All of the `General` names start with a `g`.
+        let general_len = if s.eq_ignore_ascii_case(&'g') {
+            general_name_len(&format[i..])
+        } else {
+            0
+        };
         match (s, escaped, is_quote, ap, brackets) {
             (_, true, ..) => escaped = false, // if escaped, ignore
             // Inside quotes every char is literal text, including `\`, `_` and `*`.
@@ -60,12 +70,8 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
                 0,
             ) => return CellFormat::DateTime,
             // `General` is the general number format, not the `g` era name.
-            ('g' | 'G', _, _, _, 0)
-                if format
-                    .get(i..i + 7)
-                    .is_some_and(|w| w.eq_ignore_ascii_case("general")) =>
-            {
-                skip = 6;
+            ('g' | 'G', _, _, _, 0) if general_len > 0 => {
+                skip = general_len - 1;
             }
             // `e` is the era year and `g` the era name, but an unescaped `E+`
             // or `E-` is scientific notation.
@@ -84,6 +90,19 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
         prev = s;
     }
     CellFormat::Other
+}
+
+/// Return the number of chars in the `General` name that a format starts with,
+/// or 0 if it doesn't start with one.
+fn general_name_len(format: &str) -> usize {
+    GENERAL_NAMES
+        .iter()
+        .find(|name| {
+            format
+                .get(..name.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(name))
+        })
+        .map_or(0, |name| name.chars().count())
 }
 
 pub fn builtin_format_by_id(id: &str) -> CellFormat {
@@ -266,6 +285,8 @@ fn test_is_date_format() {
         ("e\\+", CellFormat::DateTime),
         ("[$-404]e", CellFormat::DateTime),
         ("[$-411]ggge", CellFormat::DateTime),
+        ("g/標", CellFormat::DateTime),
+        ("G/標準d", CellFormat::DateTime),
         //
         // TimeDelta.
         //
@@ -327,6 +348,12 @@ fn test_is_date_format() {
         ("##0.0E-0", CellFormat::Other),
         ("0.00E+00", CellFormat::Other),
         ("\"$\"General", CellFormat::Other),
+        ("G/通用格式", CellFormat::Other),
+        ("g/通用格式", CellFormat::Other),
+        ("G/標準", CellFormat::Other),
+        ("G/표준", CellFormat::Other),
+        ("[DBNum2][$-804]G/通用格式", CellFormat::Other),
+        ("G/通用格式;-G/通用格式", CellFormat::Other),
     ];
 
     for (format, expected) in test_data {

@@ -5532,6 +5532,34 @@ fn test_xlsx_builtin_currency_formats() {
 }
 
 #[test]
+fn test_xlsx_general_format_names() {
+    // Test that numbers whose format uses the Chinese, Japanese or Korean name
+    // of the General format are read as floats, not dates.
+    let mut xlsx: Xlsx<_> = wb("general_format_names.xlsx");
+    let range = xlsx.worksheet_range("Sheet").unwrap();
+
+    let formats = [
+        "G/通用格式",
+        "G/標準",
+        "G/표준",
+        "[DBNum2][$-804]G/通用格式",
+        "G/通用格式\"元\"",
+        "G/通用格式;-G/通用格式",
+    ];
+    for (row, format) in formats.iter().enumerate() {
+        let row = row as u32;
+        assert_eq!(
+            range.get_value((row, 0)),
+            Some(&String((*format).to_string()))
+        );
+        assert_eq!(range.get_value((row, 1)), Some(&Float(1234.5)));
+    }
+
+    // A format with the `g` era name is still a date.
+    assert!(range.get_value((6, 1)).unwrap().is_datetime());
+}
+
+#[test]
 fn test_xlsx_worksheet_style_iter() {
     // Test that the style range can be iterated and the styles accessed.
     let mut xlsx: Xlsx<_> = wb("styles.xlsx");
