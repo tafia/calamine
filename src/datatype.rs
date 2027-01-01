@@ -807,6 +807,19 @@ pub trait DataType {
     }
 }
 
+#[cfg(feature = "chrono")]
+fn duration_from_days(days: f64) -> Option<chrono::Duration> {
+    let ms = (days * MS_MULTIPLIER).round();
+
+    // Check before casting, since the cast maps NaN to zero and clamps
+    // overflow. As an f64, i64::MAX rounds up to 2^63.
+    if ms.abs() < i64::MAX as f64 {
+        chrono::Duration::try_milliseconds(ms as i64)
+    } else {
+        None
+    }
+}
+
 /// Parses an ISO 8601 duration as stored in the ODS `office:time-value`
 /// attribute, such as `PT36H00M00S` or `-PT01H30M00.5S`. The hours are not
 /// limited to a day. Days are accepted, but years and months are not because
@@ -1155,7 +1168,8 @@ impl ExcelDateTime {
     /// as a fraction of a day) and converted to a duration with millisecond
     /// precision, the maximum precision that Excel supports. The conversion is
     /// applied to the raw serial value whether the value represents a duration
-    /// or a datetime. It currently always returns `Some`.
+    /// or a datetime. Returns `None` if the value is not finite or the duration
+    /// is out of range.
     ///
     /// This method is only available when the `chrono` feature is enabled.
     ///
@@ -1188,8 +1202,7 @@ impl ExcelDateTime {
     #[cfg(feature = "chrono")]
     #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     pub fn as_duration(&self) -> Option<chrono::Duration> {
-        let ms = self.value * MS_MULTIPLIER;
-        chrono::Duration::try_milliseconds(ms.round() as i64)
+        duration_from_days(self.value)
     }
 
     /// Convert the Excel datetime into a [`chrono::NaiveDateTime`].
@@ -1197,8 +1210,8 @@ impl ExcelDateTime {
     /// The serial value is converted using the epoch stored with the value
     /// (1900 or 1904) with millisecond precision, the maximum precision that
     /// Excel supports. Excel doesn't use or encode timezone information, so
-    /// the result is a naive datetime. Returns `None` if the value is too
-    /// large to add to the epoch.
+    /// the result is a naive datetime. Returns `None` if the value is not
+    /// finite or the resulting datetime is out of range.
     ///
     /// This method is only available when the `chrono` feature is enabled.
     ///
@@ -1244,9 +1257,7 @@ impl ExcelDateTime {
             self.value
         };
         let f = if f >= 60.0 { f } else { f + 1.0 };
-        let ms = f * MS_MULTIPLIER;
-        let excel_duration = chrono::Duration::try_milliseconds(ms.round() as i64)?;
-        excel_epoch.checked_add_signed(excel_duration)
+        excel_epoch.checked_add_signed(duration_from_days(f)?)
     }
 
     // Convert an Excel serial datetime to its date components.
@@ -1569,7 +1580,16 @@ mod tests {
     fn test_all_out_of_range_serial_values_return_none() {
         // Test that a serial value outside the range of chrono returns None
         // instead of panicking. See issue #916.
-        for value in [-1e300, f64::NEG_INFINITY, f64::MIN] {
+        for value in [
+            f64::NAN,
+            i64::MAX as f64 / MS_MULTIPLIER,
+            -1e300,
+            1e300,
+            f64::MIN,
+            f64::MAX,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+        ] {
             let datetime = ExcelDateTime::new(value, ExcelDateTimeType::DateTime, false);
             assert_eq!(datetime.as_datetime(), None, "serial {value}");
             assert_eq!(datetime.as_duration(), None, "serial {value}");
