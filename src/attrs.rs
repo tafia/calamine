@@ -128,8 +128,7 @@ pub(crate) trait RawAttributes {
 
     /// Like `raw_attr`, but matches on the attribute's *local* name, ignoring
     /// any namespace prefix (so both `id` and `r:id` would match `"id"`).
-    #[allow(dead_code)] // note: currently only reached from `picture`-gated code
-    #[inline] // but the function is general-purpose and will be useful elsewhere
+    #[inline]
     fn raw_attr_local(&self, local_name: &str) -> Result<Option<&str>, AttrError> {
         for item in self.iter_raw_attrs() {
             let (k, v) = item?;
