@@ -9,6 +9,7 @@
 //! [`Style`] or [`StyleRange`].
 
 use std::fmt;
+use std::sync::Arc;
 
 /// Represents a color in ARGB format.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -667,23 +668,26 @@ impl Protection {
 }
 
 /// Complete cell style.
+///
+/// The font, fill, borders and number format are shared between the styles
+/// that use them, so cloning a `Style` is cheap.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Style {
     /// Font properties.
-    pub font: Option<Font>,
+    pub font: Option<Arc<Font>>,
 
     /// Fill properties.
-    pub fill: Option<Fill>,
+    pub fill: Option<Arc<Fill>>,
 
     /// Border properties.
-    pub borders: Option<Borders>,
+    pub borders: Option<Arc<Borders>>,
 
     /// Alignment properties.
     pub alignment: Option<Alignment>,
 
     /// Number format.
-    pub number_format: Option<NumberFormat>,
+    pub number_format: Option<Arc<NumberFormat>>,
 
     /// Protection properties.
     pub protection: Option<Protection>,
@@ -696,20 +700,20 @@ impl Style {
     }
 
     // Set font.
-    pub(crate) fn set_font(mut self, font: Font) -> Self {
-        self.font = Some(font);
+    pub(crate) fn set_font(mut self, font: impl Into<Arc<Font>>) -> Self {
+        self.font = Some(font.into());
         self
     }
 
     // Set fill.
-    pub(crate) fn set_fill(mut self, fill: Fill) -> Self {
-        self.fill = Some(fill);
+    pub(crate) fn set_fill(mut self, fill: impl Into<Arc<Fill>>) -> Self {
+        self.fill = Some(fill.into());
         self
     }
 
     // Set borders.
-    pub(crate) fn set_borders(mut self, borders: Borders) -> Self {
-        self.borders = Some(borders);
+    pub(crate) fn set_borders(mut self, borders: impl Into<Arc<Borders>>) -> Self {
+        self.borders = Some(borders.into());
         self
     }
 
@@ -720,8 +724,8 @@ impl Style {
     }
 
     // Set number format.
-    pub(crate) fn set_number_format(mut self, number_format: NumberFormat) -> Self {
-        self.number_format = Some(number_format);
+    pub(crate) fn set_number_format(mut self, number_format: impl Into<Arc<NumberFormat>>) -> Self {
+        self.number_format = Some(number_format.into());
         self
     }
 
@@ -791,7 +795,7 @@ pub struct StyleRange {
 
     // Palette of styles indexed by style id. Id 0 is the default format,
     // which is also used for cells without an explicit style.
-    palette: Vec<Style>,
+    palette: Arc<[Style]>,
 
     // Style id for each run, in row-major order.
     run_ids: Vec<u32>,
@@ -814,12 +818,16 @@ impl StyleRange {
     // - `cells`: `(row, col, style_id)` triples where `style_id` indexes into
     //   `palette`. Entries with style id 0 (the default format) or an id
     //   outside the palette are ignored.
-    // - `palette`: the palette of unique styles (takes ownership).
+    // - `palette`: the palette of unique styles, shared with the workbook.
     //
     // The runs are built directly from the sparse input, so memory usage is
     // proportional to the number of styled cells, not to the bounding box
     // area.
-    pub(crate) fn from_style_ids(mut cells: Vec<(u32, u32, usize)>, palette: Vec<Style>) -> Self {
+    pub(crate) fn from_style_ids(
+        mut cells: Vec<(u32, u32, usize)>,
+        palette: impl Into<Arc<[Style]>>,
+    ) -> Self {
+        let palette = palette.into();
         // Drop entries that cannot be resolved against the palette. Style id 0
         // is the default format and is represented implicitly by gap runs.
         cells.retain(|&(_, _, id)| id > 0 && id < palette.len());
