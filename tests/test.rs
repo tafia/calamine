@@ -2593,6 +2593,21 @@ fn test_xls_formula_long_strings() {
 }
 
 #[test]
+fn test_xls_split_surrogate_pair() {
+    // Test that an emoji whose surrogate pair is split over two records of the
+    // shared string table is read as one character.
+    let mut excel: Xls<_> = wb("split_surrogate_pair.xls");
+    let range = excel.worksheet_range("Sheet1").unwrap();
+    range_eq!(
+        range,
+        [
+            [String(format!("a{}", "\u{1F600}".repeat(4200)))],
+            [String("next".to_string())],
+        ]
+    );
+}
+
+#[test]
 fn test_xls_formula_relative_references() {
     // Test that relative, absolute and mixed references, including those in
     // formulas filled down a column, are read from an xls file as the same
