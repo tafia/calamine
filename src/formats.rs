@@ -51,14 +51,13 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
             (']', ..) => brackets = brackets.saturating_sub(1),
             ('a' | 'A', _, _, false, 0) => ap = true,
             ('p' | 'm' | '/' | 'P' | 'M', _, _, true, 0) => return CellFormat::DateTime,
+            ('d' | 'm' | 'h' | 'y' | 's' | 'D' | 'M' | 'H' | 'Y' | 'S', _, _, false, 0) => {
+                return CellFormat::DateTime
+            }
             // `bb` and `bbbb` are the Buddhist era year.
-            (
-                'd' | 'm' | 'h' | 'y' | 's' | 'b' | 'D' | 'M' | 'H' | 'Y' | 'S' | 'B',
-                _,
-                _,
-                false,
-                0,
-            ) => return CellFormat::DateTime,
+            ('b' | 'B', _, _, false, 0) if is_era_token_run(format, i) => {
+                return CellFormat::DateTime
+            }
             // `General` is the general number format, not the `g` era name.
             ('g' | 'G', _, _, _, 0)
                 if format
@@ -68,11 +67,16 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
                 skip = 6;
             }
             // `e` is the era year and `g` the era name, but an unescaped `E+`
-            // or `E-` is scientific notation.
-            ('e' | 'E', _, _, false, 0) if !format[i + 1..].starts_with(['+', '-']) => {
+            // or `E-` is scientific notation, and a letter in a word such as
+            // `EUR` or `kg` is literal text.
+            ('e' | 'E', _, _, false, 0)
+                if is_era_token_run(format, i) && !format[i + 1..].starts_with(['+', '-']) =>
+            {
                 return CellFormat::DateTime
             }
-            ('g' | 'G', _, _, false, 0) => return CellFormat::DateTime,
+            ('g' | 'G', _, _, false, 0) if is_era_token_run(format, i) => {
+                return CellFormat::DateTime
+            }
             _ => {
                 if hms && s.eq_ignore_ascii_case(&prev) {
                     // ok ...
@@ -84,6 +88,25 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
         prev = s;
     }
     CellFormat::Other
+}
+
+/// Check whether the ASCII letter at byte `i` is part of a run of letters
+/// made only of the era token letters `b`, `e` and `g`, such as `bbbb`, `e`
+/// or `[$-411]ggge`. A letter in any other word, such as `EUR`, `GBP` or
+/// `kg`, is literal text rather than an era token. See issue #883.
+fn is_era_token_run(format: &str, i: usize) -> bool {
+    let bytes = format.as_bytes();
+    let mut start = i;
+    while start > 0 && bytes[start - 1].is_ascii_alphabetic() {
+        start -= 1;
+    }
+    let mut end = i + 1;
+    while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
+        end += 1;
+    }
+    bytes[start..end]
+        .iter()
+        .all(|b| matches!(b, b'b' | b'B' | b'e' | b'E' | b'g' | b'G'))
 }
 
 pub fn builtin_format_by_id(id: &str) -> CellFormat {
@@ -266,6 +289,12 @@ fn test_is_date_format() {
         ("e\\+", CellFormat::DateTime),
         ("[$-404]e", CellFormat::DateTime),
         ("[$-411]ggge", CellFormat::DateTime),
+        // Digit placeholders do not stop `e` being an era token: Excel reads
+        // `e.0` as a date.
+        ("\"0\"e", CellFormat::DateTime),
+        ("e\\0", CellFormat::DateTime),
+        ("e;0", CellFormat::DateTime),
+        ("e.0", CellFormat::DateTime),
         //
         // TimeDelta.
         //
@@ -327,6 +356,15 @@ fn test_is_date_format() {
         ("##0.0E-0", CellFormat::Other),
         ("0.00E+00", CellFormat::Other),
         ("\"$\"General", CellFormat::Other),
+        // An unquoted currency code or unit is literal text, not an era
+        // token. See issue #883.
+        ("EUR #,##0.00", CellFormat::Other),
+        ("GBP #,##0", CellFormat::Other),
+        ("#,##0 EUR", CellFormat::Other),
+        ("BRL 0", CellFormat::Other),
+        ("0 kg", CellFormat::Other),
+        ("EUR General", CellFormat::Other),
+        ("EUR @", CellFormat::Other),
     ];
 
     for (format, expected) in test_data {
