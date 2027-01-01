@@ -3334,7 +3334,9 @@ fn expand_shared_formula_with_offset_into(
                 || c == b'.'
                 || c == b'_'
                 || c == b'$'
-                || c == b':')
+                || c == b':'
+                // Defined names can contain letters such as `ö`.
+                || !c.is_ascii())
         {
             token_end = i + 1;
         } else {
@@ -4836,6 +4838,12 @@ mod tests {
         assert_eq!(
             replace_cell_names("\\\\NO1+A1", (0, 1)).unwrap(),
             "\\\\NO1+B1"
+        );
+
+        // Named ranges with non-ASCII letters.
+        assert_eq!(
+            replace_cell_names("Größe1+Q1ä+데이터A1+A1", (1, 1)).unwrap(),
+            "Größe1+Q1ä+데이터A1+B2"
         );
 
         assert_eq!(
