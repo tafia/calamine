@@ -41,7 +41,12 @@ pub fn detect_custom_number_format(format: &str) -> CellFormat {
         } else {
             a_run = 0;
         }
-        let general_len = general_name_len(&format[i..]);
+        // All of the `General` names start with a `g`.
+        let general_len = if s.eq_ignore_ascii_case(&'g') {
+            general_name_len(&format[i..])
+        } else {
+            0
+        };
         match (s, escaped, is_quote, ap, brackets) {
             (_, true, ..) => escaped = false, // if escaped, ignore
             // Inside quotes every char is literal text, including `\`, `_` and `*`.
