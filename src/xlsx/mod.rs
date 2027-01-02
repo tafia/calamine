@@ -3259,6 +3259,30 @@ fn offset_range(range: &[u8], offset: (i64, i64), buf: &mut Vec<u8>) -> Result<(
     }
 }
 
+// Advance the cells of a range that has a function call or a sheet name at one end
+// (e.g., the `A1:INDEX` of `A1:INDEX(B:B,5)` or the `:B5` of `INDEX(A:A,1):B5`).
+// `ends_with_name` is true if the last part is a function or sheet name, which can
+// look like a cell. Other text is preserved.
+fn offset_mixed_range(range: &[u8], ends_with_name: bool, offset: (i64, i64), buf: &mut Vec<u8>) {
+    // Preserve ranges that have already failed `offset_range()` and have no name at
+    // either end.
+    if !ends_with_name && !range.starts_with(b":") && !range.ends_with(b":") {
+        buf.extend(range);
+        return;
+    }
+
+    let mut parts = range.split(|&b| b == b':').peekable();
+    while let Some(part) = parts.next() {
+        let is_last = parts.peek().is_none();
+        if (is_last && ends_with_name) || offset_range(part, offset, buf).is_err() {
+            buf.extend(part);
+        }
+        if !is_last {
+            buf.push(b':');
+        }
+    }
+}
+
 /// Expand a shared-formula template from its starting cell to another cell.
 ///
 /// `start` and `end` are zero-based `(row, column)` positions. Relative
@@ -3341,14 +3365,18 @@ fn expand_shared_formula_with_offset_into(
             token_end = i + 1;
         } else {
             if token_start < token_end {
+                let token = &bytes[token_start..token_end];
                 let is_name = matches!(c, b'(' | b'!');
                 token_buf.clear();
-                if !is_name
-                    && offset_range(&bytes[token_start..token_end], offset, &mut token_buf).is_ok()
-                {
+                if !is_name && offset_range(token, offset, &mut token_buf).is_ok() {
                     res.extend(&token_buf);
+                } else if c == b'!' && !bytes[..token_start].ends_with(b"!") {
+                    // The sheet names of a 3D reference, such as `Jan:Mar!A1`.
+                    res.extend(token);
                 } else {
-                    res.extend(&bytes[token_start..token_end]);
+                    token_buf.clear();
+                    offset_mixed_range(token, is_name, offset, &mut token_buf);
+                    res.extend(&token_buf);
                 }
             }
             res.push(c);
@@ -3369,12 +3397,13 @@ fn expand_shared_formula_with_offset_into(
     }
 
     if token_start < token_end {
+        let token = &bytes[token_start..token_end];
         token_buf.clear();
-        if offset_range(&bytes[token_start..token_end], offset, &mut token_buf).is_ok() {
-            res.extend(&token_buf);
-        } else {
-            res.extend(&bytes[token_start..token_end]);
+        if offset_range(token, offset, &mut token_buf).is_err() {
+            token_buf.clear();
+            offset_mixed_range(token, false, offset, &mut token_buf);
         }
+        res.extend(&token_buf);
     }
 
     match String::from_utf8(res) {
@@ -4899,6 +4928,27 @@ mod tests {
             "Valid: B2 Invalid: A1B1 A1$ $$A1 $A$$1 A$$1 A:1 1:A 1 A A1:1 A1:B A$A1 A1$2 $1 $A Valid: D2:E2"
                 .to_owned()
         );
+    }
+
+    #[test]
+    fn test_xlsx_shared_formula_mixed_range() {
+        // Test that the cells of a range are shifted if the other end of the
+        // range is a function call or a cell with a sheet name.
+        for (formula, expected) in [
+            ("SUM(A1:INDEX(B:B,5))", "SUM(B2:INDEX(C:C,5))"),
+            ("SUM($A$1:INDEX($A:$A,C1))", "SUM($A$1:INDEX($A:$A,D2))"),
+            ("SUM(INDEX(A:A,1):B5)", "SUM(INDEX(B:B,1):C6)"),
+            ("SUM(A1:IF(B1,C1,D1))", "SUM(B2:IF(C2,D2,E2))"),
+            ("SUM(A1:LOG10(B1))", "SUM(B2:LOG10(C2))"),
+            ("SUM(Sheet1!A1:Sheet1!B2)", "SUM(Sheet1!B2:Sheet1!C3)"),
+            ("SUM('My 1'!A1:'My 1'!B2)", "SUM('My 1'!B2:'My 1'!C3)"),
+            // The sheet names of a 3D reference aren't cells.
+            ("SUM(Q1:Q4!A1)", "SUM(Q1:Q4!B2)"),
+            // A range that would move out of bounds is preserved.
+            ("SUM(A1:XFD1)", "SUM(A1:XFD1)"),
+        ] {
+            assert_eq!(replace_cell_names(formula, (1, 1)).unwrap(), expected);
+        }
     }
 
     #[test]
