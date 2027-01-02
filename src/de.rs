@@ -754,9 +754,6 @@ impl<'de> serde::Deserializer<'de> for DataDeserializer<'_> {
         V: Visitor<'de>,
     {
         match self.data_type {
-            // Match on the number of characters, not bytes, so that a single
-            // non-ASCII character (which is more than one byte long) is still
-            // read as one `char`.
             Data::String(s) if s.chars().count() == 1 => {
                 visitor.visit_char(s.chars().next().expect("s not empty"))
             }
