@@ -6706,6 +6706,135 @@ fn test_xls_max_cells() {
 }
 
 #[test]
+fn test_xls_max_formula_bytes() {
+    // Test that XlsOptions::max_formula_bytes limits the total bytes of
+    // decoded formula text of the defined names and across all sheets,
+    // including shared and array formulas. See issue #912.
+    use calamine::{XlsOptions, MAX_FORMULA_BYTES};
+
+    assert_eq!(XlsOptions::default().max_formula_bytes, MAX_FORMULA_BYTES);
+
+    let defined_name_bytes = |name: &str| -> usize {
+        let xls: Xls<_> = wb(name);
+        xls.defined_names().iter().map(|(_, f)| f.len()).sum()
+    };
+    let total_formula_bytes = |name: &str| -> usize {
+        let mut xls: Xls<_> = wb(name);
+        let cell_bytes: usize = xls
+            .sheet_names()
+            .into_iter()
+            .map(|sheet| {
+                xls.worksheet_formula(&sheet)
+                    .unwrap()
+                    .used_cells()
+                    .map(|(_, _, f)| f.len())
+                    .sum::<usize>()
+            })
+            .sum();
+        cell_bytes + defined_name_bytes(name)
+    };
+
+    // Regular formulas and defined names in issues.xls.
+    let issues_bytes = total_formula_bytes("issues.xls");
+    assert!(issues_bytes > defined_name_bytes("issues.xls"));
+    assert!(defined_name_bytes("issues.xls") > 0);
+
+    let file = BufReader::new(File::open(test_path("issues.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_formula_bytes = issues_bytes - 1;
+    let result = Xls::new_with_options(file, options);
+    assert!(matches!(
+        result,
+        Err(XlsError::FormulaLimitExceeded {
+            requested,
+            max
+        }) if requested == issues_bytes && max == issues_bytes - 1
+    ));
+
+    let file = BufReader::new(File::open(test_path("issues.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_formula_bytes = issues_bytes;
+    assert!(Xls::new_with_options(file, options).is_ok());
+
+    // The defined names are decoded before the sheets, so a limit below the
+    // text of the names stops at the last name that goes over it.
+    let names_bytes = defined_name_bytes("xls_defined_name_formula.xls");
+    assert_eq!(
+        names_bytes,
+        "Main!$C$2".len() + "Main!$C$2+Main!$C$3".len() + "Main!C2".len()
+    );
+    let file = BufReader::new(File::open(test_path("xls_defined_name_formula.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_formula_bytes = names_bytes - 1;
+    assert!(matches!(
+        Xls::new_with_options(file, options),
+        Err(XlsError::FormulaLimitExceeded {
+            requested,
+            max
+        }) if requested == names_bytes && max == names_bytes - 1
+    ));
+
+    let names_total = total_formula_bytes("xls_defined_name_formula.xls");
+    let file = BufReader::new(File::open(test_path("xls_defined_name_formula.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_formula_bytes = names_total;
+    assert!(Xls::new_with_options(file, options).is_ok());
+
+    // Shared and array formulas in shared_formulas.xls.
+    let shared_bytes = total_formula_bytes("shared_formulas.xls");
+    assert!(shared_bytes > 1000);
+
+    let file = BufReader::new(File::open(test_path("shared_formulas.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_formula_bytes = shared_bytes - 1;
+    let result = Xls::new_with_options(file, options);
+    assert!(matches!(
+        result,
+        Err(XlsError::FormulaLimitExceeded {
+            requested,
+            max
+        }) if requested == shared_bytes && max == shared_bytes - 1
+    ));
+
+    let file = BufReader::new(File::open(test_path("shared_formulas.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_formula_bytes = shared_bytes;
+    assert!(Xls::new_with_options(file, options).is_ok());
+
+    // A small limit stops early during shared formula expansion rather than
+    // decoding all remaining formulas first.
+    let file = BufReader::new(File::open(test_path("shared_formulas.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_formula_bytes = 50;
+    let result = Xls::new_with_options(file, options);
+    assert!(matches!(
+        result,
+        Err(XlsError::FormulaLimitExceeded {
+            requested,
+            max: 50
+        }) if requested > 50 && requested < shared_bytes
+    ));
+
+    // A workbook with no formulas opens even when max_formula_bytes is 0.
+    let file = BufReader::new(File::open(test_path("date.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_formula_bytes = 0;
+    assert!(Xls::new_with_options(file, options).is_ok());
+
+    // A workbook with formulas fails when max_formula_bytes is 0.
+    let file = BufReader::new(File::open(test_path("issues.xls")).unwrap());
+    let mut options = XlsOptions::default();
+    options.max_formula_bytes = 0;
+    assert!(matches!(
+        Xls::new_with_options(file, options),
+        Err(XlsError::FormulaLimitExceeded {
+            requested,
+            max: 0
+        }) if requested > 0
+    ));
+}
+
+#[test]
 fn test_xlsx_newer_error_values() {
     // Test that newer Excel error values stored as cached text are read from
     // an xlsx file. See issue #754.
