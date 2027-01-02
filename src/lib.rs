@@ -283,6 +283,8 @@ pub struct Metadata {
     sheets: Vec<Sheet>,
     /// Map of sheet names/sheet path within zip archive
     names: Vec<(String, String)>,
+    /// 0-based index of the active sheet in `sheets`, if recorded in the file.
+    active_sheet: Option<usize>,
 }
 
 /// Workbook document properties.
@@ -658,6 +660,37 @@ where
     ///
     fn sheets_metadata(&self) -> &[Sheet] {
         &self.metadata().sheets
+    }
+
+    /// Get the sheet that was active when the workbook was saved.
+    ///
+    /// Returns `None` if the workbook does not record an active sheet or if
+    /// the recorded index does not match any sheet in the workbook. The
+    /// returned [`Sheet`] may be a worksheet, chartsheet, dialog sheet, or
+    /// macro sheet.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use calamine::{open_workbook, Error, Reader, Xlsx};
+    /// #
+    /// # fn main() -> Result<(), Error> {
+    ///     let path = "tests/issues.xlsx";
+    ///
+    ///     // Open the workbook.
+    ///     let workbook: Xlsx<_> = open_workbook(path)?;
+    ///
+    ///     // Print the active sheet name, if one was recorded.
+    ///     if let Some(sheet) = workbook.active_sheet() {
+    ///         println!("Active sheet: {}", sheet.name);
+    ///     }
+    /// #     Ok(())
+    /// # }
+    /// ```
+    ///
+    fn active_sheet(&self) -> Option<&Sheet> {
+        let metadata = self.metadata();
+        metadata.active_sheet.and_then(|i| metadata.sheets.get(i))
     }
 
     /// Get all defined names in the workbook.

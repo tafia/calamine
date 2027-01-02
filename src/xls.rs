@@ -645,6 +645,13 @@ impl<RS: Read + Seek> Xls<RS> {
                             return Err(XlsError::Password);
                         }
                     }
+                    // Window1 (MS-XLS 2.4.346): `itabCur` is a 0-based sheet
+                    // index at byte offset 10..12 in BIFF5/BIFF8.
+                    0x003D => {
+                        if self.metadata.active_sheet.is_none() && r.data.len() >= 12 {
+                            self.metadata.active_sheet = Some(read_u16(&r.data[10..12]) as usize);
+                        }
+                    }
                     // CodePage (MS-XLS 2.4.52)
                     0x0042 if self.options.force_codepage.is_none() => {
                         r.need_len(2, "CodePage")?;
