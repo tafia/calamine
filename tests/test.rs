@@ -4253,6 +4253,36 @@ fn test_xlsx_empty_shared_string_value() {
     );
 }
 
+#[test]
+fn test_xlsx_invalid_shared_string_index() {
+    // Test that a shared string cell with a non-empty invalid index returns a
+    // parse error without echoing the cell content instead of resolving to
+    // string zero. See issue #921.
+    let mut excel: Xlsx<_> = wb("invalid_shared_string_index.xlsx");
+
+    let err = excel.worksheet_range("Sheet1").unwrap_err();
+    let calamine::XlsxError::ParseInt(parse_err) = &err else {
+        panic!("expected ParseInt error, got {err:?}");
+    };
+    assert_eq!(parse_err.kind(), &std::num::IntErrorKind::InvalidDigit);
+    assert!(!err.to_string().contains("oops"));
+    assert!(!format!("{err:?}").contains("oops"));
+
+    // The valid string-zero cell before it still decodes normally.
+    let mut cells = excel.worksheet_cells_reader("Sheet1").unwrap();
+    let first = cells.next_cell().unwrap().unwrap();
+    assert_eq!(first.get_position(), (0, 0));
+    assert_eq!(*first.get_value(), DataRef::SharedString("zero"));
+
+    let cell_err = cells.next_cell().unwrap_err();
+    let calamine::XlsxError::ParseInt(cell_parse_err) = &cell_err else {
+        panic!("expected ParseInt error, got {cell_err:?}");
+    };
+    assert_eq!(cell_parse_err.kind(), &std::num::IntErrorKind::InvalidDigit);
+    assert!(!cell_err.to_string().contains("oops"));
+    assert!(!format!("{cell_err:?}").contains("oops"));
+}
+
 // Test that tables are loaded when the table reference ids are absolute instead
 // of relative, i.e., "/xl/tables/table1.xml" instead of the Excel generated
 // "../tables/table1.xml". See issue #587.
