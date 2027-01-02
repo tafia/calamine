@@ -788,6 +788,7 @@ where
                 Ok(Event::Text(t)) => {
                     s.push_str(&t.xml10_content());
                 }
+                Ok(Event::CData(t)) => s.push_str(&t.xml10_content()),
                 Ok(Event::GeneralRef(e)) => {
                     unescape_entity_to_buffer(&e, &mut s)?;
                 }
