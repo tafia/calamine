@@ -1851,6 +1851,9 @@ impl<T: CellType> Range<T> {
     ///
     pub fn range(&self, start: (u32, u32), end: (u32, u32)) -> Range<T> {
         let mut other = Range::new(start, end);
+        if self.is_empty() {
+            return other;
+        }
         let (self_start_row, self_start_col) = self.start;
         let (self_end_row, self_end_col) = self.end;
         let (other_start_row, other_start_col) = other.start;
@@ -2881,4 +2884,31 @@ where
 {
     let data = Data::deserialize(deserializer)?;
     Ok(data.as_datetime().ok_or_else(|| data.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Data, Range};
+
+    #[test]
+    fn test_all_range_from_empty() {
+        // Test that a subrange of an empty range contains only default values.
+        let empty = Range::<Data>::empty();
+        let range = empty.range((0, 0), (1, 1));
+        assert_eq!(range, Range::new((0, 0), (1, 1)));
+
+        let range = empty.range((2, 3), (3, 4));
+        assert_eq!(range, Range::new((2, 3), (3, 4)));
+    }
+
+    #[test]
+    fn test_all_range_from_nonempty() {
+        // Test that expanding a nonempty range preserves overlapping values.
+        let mut source = Range::new((1, 1), (1, 1));
+        source.set_value((1, 1), Data::Int(42));
+
+        let mut expected = Range::new((0, 0), (1, 1));
+        expected.set_value((1, 1), Data::Int(42));
+        assert_eq!(source.range((0, 0), (1, 1)), expected);
+    }
 }
