@@ -296,9 +296,14 @@ where
         match self.options.header_row {
             HeaderRow::FirstNonEmptyRow => Ok(sheet),
             HeaderRow::Row(header_row_idx) => {
-                // If `header_row` is a row index, adjust the range
+                // If `header_row` is a row index, adjust the range. A header
+                // row after the last used row leaves an empty range.
                 if let (Some(start), Some(end)) = (sheet.start(), sheet.end()) {
-                    Ok(sheet.range((header_row_idx, start.1), end))
+                    if header_row_idx > end.0 {
+                        Ok(Range::empty())
+                    } else {
+                        Ok(sheet.range((header_row_idx, start.1), end))
+                    }
                 } else {
                     Ok(sheet)
                 }
