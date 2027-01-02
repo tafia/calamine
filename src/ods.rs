@@ -440,12 +440,14 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
                 if let Some(v) = e.raw_attr("table:name")? {
                     let name = decode_attr(v)?;
                     let (range, formulas) = read_table(&mut reader)?;
-                    sheets_metadata.push(Sheet {
-                        name: name.clone(),
-                        typ: SheetType::WorkSheet,
-                        visible,
-                    });
-                    sheets.insert(name, (range, formulas));
+                    if !is_external_workbook_sheet(&name) {
+                        sheets_metadata.push(Sheet {
+                            name: name.clone(),
+                            typ: SheetType::WorkSheet,
+                            visible,
+                        });
+                        sheets.insert(name, (range, formulas));
+                    }
                 }
             }
             Ok(Event::Start(e)) if e.name() == QName("table:named-expressions") => {
@@ -462,6 +464,12 @@ fn parse_content<RS: Read + Seek>(mut zip: ZipArchive<RS>) -> Result<Content, Od
         sheets_metadata,
         defined_names,
     })
+}
+
+/// Returns whether `name` is the cached table name of an external workbook,
+/// in the `'url'#sheet` form that LibreOffice uses.
+fn is_external_workbook_sheet(name: &str) -> bool {
+    name.starts_with('\'') && name.contains("'#")
 }
 
 fn read_table<RS>(reader: &mut OdsReader<'_, RS>) -> Result<(Range<Data>, Range<String>), OdsError>
