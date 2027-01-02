@@ -645,17 +645,7 @@ where
                 if e.name() == QName("table:table-cell")
                     || e.name() == QName("table:covered-table-cell") =>
             {
-                let (value, formula, is_closed, repeats) = match get_datatype(reader, &e, cell_buf)
-                {
-                    Ok(cell) => cell,
-                    Err(err) => {
-                        // Errors of the repeat count come first.
-                        if let Some(v) = e.raw_attr("table:number-columns-repeated")? {
-                            v.parse::<usize>()?;
-                        }
-                        return Err(err);
-                    }
-                };
+                let (value, formula, is_closed, repeats) = get_datatype(reader, &e, cell_buf)?;
 
                 // Cap empty_col_repeats to not exceed MAX_COLUMNS
                 let current_cols = cells.len() - row_start;
