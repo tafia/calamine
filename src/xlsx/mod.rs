@@ -4363,7 +4363,7 @@ mod tests {
         // Test that newer Excel error values are parsed, and that they print
         // the way Excel writes them.
         let errors = [
-            ("#DATA!", CellErrorType::GettingData),
+            ("#GETTING_DATA", CellErrorType::GettingData),
             ("#SPILL!", CellErrorType::Spill),
             ("#CALC!", CellErrorType::Calc),
             ("#BLOCKED!", CellErrorType::Blocked),
@@ -4379,7 +4379,7 @@ mod tests {
         }
 
         assert_eq!(
-            CellErrorType::from_str("#GETTING_DATA").unwrap(),
+            CellErrorType::from_str("#DATA!").unwrap(),
             CellErrorType::GettingData
         );
         assert!(CellErrorType::from_str("#FOO!").is_err());
