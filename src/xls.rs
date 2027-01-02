@@ -247,9 +247,10 @@ pub struct XlsOptions {
     ///
     /// Formulas are read when the workbook is opened, so a workbook with many
     /// formula cells can use a lot of memory. Setting this field limits the
-    /// total length of the formula text of the cells, including shared and
-    /// array formulas that are expanded for each cell. Opening a workbook with
-    /// more formula text returns [`XlsError::FormulaLimitExceeded`].
+    /// total length of the formula text of the defined names and the cells,
+    /// including shared and array formulas that are expanded for each cell.
+    /// Opening a workbook with more formula text returns
+    /// [`XlsError::FormulaLimitExceeded`].
     ///
     /// Defaults to [`MAX_FORMULA_BYTES`].
     pub max_formula_bytes: usize,
@@ -762,6 +763,10 @@ impl<RS: Read + Seek> Xls<RS> {
             .map(|xti| xti_sheet_name(xti, &sup_books, &sheet_names))
             .collect::<Vec<_>>();
 
+        // The formula text of the defined names and of the cells of all the
+        // sheets counts towards max_formula_bytes.
+        let mut total_formula_bytes = 0usize;
+
         // All the names are collected before their formulas are decoded, so a
         // formula can refer to a name that is defined after it.
         let mut defined_names: Vec<(String, String)> = raw_defined_names
@@ -771,6 +776,11 @@ impl<RS: Read + Seek> Xls<RS> {
         for (i, (_, rgce)) in raw_defined_names.iter().enumerate() {
             let formula =
                 parse_defined_name_formula(rgce, &xti_sheets, &defined_names, &encoding, biff)?;
+            check_formula_bytes(
+                &mut total_formula_bytes,
+                formula.len(),
+                self.options.max_formula_bytes,
+            )?;
             defined_names[i].1 = formula;
         }
 
@@ -778,7 +788,6 @@ impl<RS: Read + Seek> Xls<RS> {
 
         let mut sheets = BTreeMap::new();
         let mut total_cells = 0usize;
-        let mut total_formula_bytes = 0usize;
         for (pos, name) in sheet_names {
             // The sheet offset comes from the file and can point past the end
             // of the workbook stream.
