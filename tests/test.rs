@@ -4470,7 +4470,7 @@ fn test_xlsx_pivot_cache_data_mapping() {
             Float(19.011406844106464),
             Bool(true),
             Empty,
-            Error(Ref),
+            Error(Div0),
         ],
         vec![
             Int(5),
@@ -4503,7 +4503,7 @@ fn test_xlsx_pivot_cache_data_mapping() {
             Int(10),
             Int(0),
             DateTimeIso("2024-01-11T00:00:00".to_string()),
-            Error(Ref),
+            Error(Div0),
             Bool(false),
             Empty,
             Bool(true),
@@ -4552,6 +4552,40 @@ fn test_xlsx_pivot_cache_data_mapping() {
     for expected_data in expected {
         assert_eq!(results.next().map(|m| m.unwrap()), Some(expected_data));
     }
+}
+
+#[test]
+fn test_xlsx_pivot_cache_values() {
+    // Test that inline and shared pivot cache values preserve escaped text,
+    // numbers in scientific notation and cell errors. See issue #918.
+    let mut wb: Xlsx<_> = wb("pivot_cache_values.xlsx");
+    let tables = wb.pivot_tables().unwrap();
+    let rows = wb
+        .pivot_table_data(&tables, "S", "P")
+        .unwrap()
+        .skip(1)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+
+    assert_eq!(
+        rows,
+        [
+            vec![
+                String("A & B".to_string()),
+                Float(0.001),
+                Float(0.005),
+                Error(NA),
+                Error(Div0),
+            ],
+            vec![
+                String("<shared>\r".to_string()),
+                Float(200.0),
+                Int(-42),
+                Error(Ref),
+                Error(Other("#A&B!".to_string())),
+            ],
+        ]
+    );
 }
 
 #[test]
