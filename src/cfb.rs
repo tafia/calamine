@@ -75,6 +75,7 @@ impl CfbError {
     }
 }
 
+/// Build a `CfbError::Malformed` error from an I/O error kind and message.
 fn malformed_stream(kind: std::io::ErrorKind, message: &'static str) -> CfbError {
     CfbError::Malformed(std::io::Error::new(kind, message))
 }
@@ -133,15 +134,11 @@ pub fn decompress_stream(s: &[u8]) -> Result<Vec<u8>, CfbError> {
             res.extend_from_slice(chunk);
             i += CHUNK_SIZE;
         } else {
-            // The header stores the compressed chunk data length minus one.
-            let chunk_len = chunk_size + 1;
-            let Some(chunk) = s.get(i..i + chunk_len) else {
-                return Err(malformed_stream(
-                    std::io::ErrorKind::UnexpectedEof,
-                    "truncated compressed chunk",
-                ));
-            };
-            i += chunk_len;
+            // The header stores the compressed chunk data length minus one, and
+            // the last chunk can end before the size in its header.
+            let end = min(s.len(), i + chunk_size + 1);
+            let chunk = &s[i..end];
+            i = end;
 
             // Each decompressed chunk is at most 4096 bytes.
             let start = res.len();
@@ -393,6 +390,15 @@ mod tests {
     }
 
     #[test]
+    fn test_all_decompress_stream_short_final_chunk() {
+        // Test that a final compressed chunk shorter than the size in its
+        // header is decompressed up to the end of the stream per MS-OVBA
+        // 2.4.1.3.2.
+        let stream = [0x01, 0x05, 0xB0, 0x00, b'A'];
+        assert_eq!(decompress_stream(&stream).unwrap(), b"A");
+    }
+
+    #[test]
     fn test_all_decompress_stream_malformed_inputs_return_error() {
         // Test that empty, truncated, and out-of-bounds compressed streams
         // return errors instead of panicking.
@@ -432,12 +438,6 @@ mod tests {
         // Truncated uncompressed chunk (fewer than 4096 bytes).
         assert!(matches!(
             decompress_stream(&[0x01, 0xFF, 0x3F, b'A']),
-            Err(CfbError::Malformed(_))
-        ));
-
-        // Truncated compressed chunk (header claims 6 data bytes, only 2 follow).
-        assert!(matches!(
-            decompress_stream(&[0x01, 0x05, 0xB0, 0x00, b'A']),
             Err(CfbError::Malformed(_))
         ));
 
