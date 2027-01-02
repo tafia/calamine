@@ -2903,6 +2903,25 @@ fn test_ods_sheets_metadata() {
 }
 
 #[test]
+fn test_ods_external_workbook_cells_are_not_sheets() {
+    // Test that cached cells of other workbooks are not returned as sheets.
+    // See issue #941.
+    let mut workbook: Ods<_> = wb("ods_external_workbook.ods");
+
+    assert_eq!(workbook.sheet_names(), ["Orders", "Notes"]);
+    let worksheets = workbook.worksheets();
+    let names: Vec<&str> = worksheets.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["Orders", "Notes"]);
+    range_eq!(
+        workbook.worksheet_range("Orders").unwrap(),
+        [[String("orders".to_string())]]
+    );
+    assert!(workbook
+        .worksheet_range("'file:///tmp/prices.ods'#Sheet1")
+        .is_err());
+}
+
+#[test]
 fn test_xls_worksheets_in_workbook_order() {
     // Test that worksheets() returns the sheets of an xls file in the order of
     // the workbook, like sheet_names(), and not sorted by name.
