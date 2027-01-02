@@ -664,12 +664,7 @@ where
                 if e.name() == QName("table:table-cell")
                     || e.name() == QName("table:covered-table-cell") =>
             {
-                let repeats = match e.raw_attr("table:number-columns-repeated")? {
-                    Some(v) => v.parse()?,
-                    None => 1,
-                };
-
-                let (value, formula, is_closed) = get_datatype(reader, &e, cell_buf)?;
+                let (value, formula, is_closed, repeats) = get_datatype(reader, &e, cell_buf)?;
 
                 // Cap empty_col_repeats to not exceed MAX_COLUMNS
                 let current_cols = cells.len() - row_start;
@@ -732,10 +727,11 @@ fn get_datatype<RS>(
     reader: &mut OdsReader<'_, RS>,
     e: &BytesStart<'_>,
     buf: &mut Vec<u8>,
-) -> Result<(Data, String, bool), OdsError>
+) -> Result<(Data, String, bool, usize), OdsError>
 where
     RS: Read + Seek,
 {
+    let mut repeats = None;
     let mut is_string = false;
     let mut is_error = false;
     let mut is_value_set = false;
@@ -775,12 +771,14 @@ where
             // LibreOffice writes error cells with a "string" value type and an
             // "error" extension value type.
             "calcext:value-type" => is_error |= value == "error",
+            "table:number-columns-repeated" if repeats.is_none() => repeats = Some(value.parse()?),
             "table:formula" => {
                 formula = decode_attr(value)?;
             }
             _ => (),
         }
     }
+    let repeats = repeats.unwrap_or(1);
     if (!is_value_set && is_string) || (is_error && matches!(&val, Data::String(s) if s.is_empty()))
     {
         // If the value type is string and the office:string-value attribute
@@ -804,7 +802,7 @@ where
                     if e.name() == QName("table:table-cell")
                         || e.name() == QName("table:covered-table-cell") =>
                 {
-                    return Ok((string_or_error(s, is_error), formula, true));
+                    return Ok((string_or_error(s, is_error), formula, true, repeats));
                 }
                 Ok(Event::Start(e)) if e.name() == QName("office:annotation") => loop {
                     match reader.read_event_into(buf) {
@@ -862,7 +860,7 @@ where
             Data::String(s) => string_or_error(s, is_error),
             val => val,
         };
-        Ok((val, formula, false))
+        Ok((val, formula, false, repeats))
     }
 }
 
