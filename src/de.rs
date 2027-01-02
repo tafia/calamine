@@ -754,14 +754,14 @@ impl<'de> serde::Deserializer<'de> for DataDeserializer<'_> {
         V: Visitor<'de>,
     {
         match self.data_type {
-            Data::String(s) if s.len() == 1 => {
+            Data::String(s) if s.chars().count() == 1 => {
                 visitor.visit_char(s.chars().next().expect("s not empty"))
             }
             Data::Error(err) => Err(DeError::CellError {
                 err: err.clone(),
                 pos: self.pos,
             }),
-            d => Err(DeError::Custom(format!("Expecting unit, got {d:?}"))),
+            d => Err(DeError::Custom(format!("Expecting char, got {d:?}"))),
         }
     }
 
@@ -908,6 +908,38 @@ mod tests {
             rows.last(),
             Some(Err(DeError::CellError { pos: (5, 2), .. }))
         ));
+    }
+
+    #[test]
+    fn test_deserialize_char() {
+        use crate::ToCellDeserializer;
+        use serde::Deserialize;
+
+        // A single ASCII character.
+        assert_eq!(
+            char::deserialize(Data::String("a".to_string()).to_cell_deserializer((0, 0))).unwrap(),
+            'a'
+        );
+
+        // A single non-ASCII character is still one `char`, even though it is
+        // several bytes long.
+        for s in ["é", "ß", "中", "🦀"] {
+            assert_eq!(
+                char::deserialize(Data::String(s.to_string()).to_cell_deserializer((0, 0)))
+                    .unwrap(),
+                s.chars().next().unwrap(),
+                "failed to deserialize {s:?} as a char",
+            );
+        }
+
+        // Strings that are not exactly one character are rejected.
+        for s in ["", "ab", "  "] {
+            assert!(
+                char::deserialize(Data::String(s.to_string()).to_cell_deserializer((0, 0)))
+                    .is_err(),
+                "expected {s:?} to be rejected as a char",
+            );
+        }
     }
 
     #[test]
