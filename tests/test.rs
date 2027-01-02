@@ -6627,6 +6627,70 @@ fn test_xls_max_cells() {
 }
 
 #[test]
+fn test_ods_max_cells() {
+    // Test that OdsOptions::max_cells limits the cells in the worksheet and
+    // formula ranges of all the sheets, not of each sheet, and rejects rows
+    // that exceed the limit while reading. See issue #913.
+    use calamine::{OdsError, OdsOptions, MAX_CELLS};
+
+    assert_eq!(OdsOptions::default().max_cells, MAX_CELLS);
+
+    // The ranges of issues.ods hold 31 cells in all (including formulas), and
+    // at most 8 in one sheet.
+    let file = BufReader::new(File::open(test_path("issues.ods")).unwrap());
+    let mut options = OdsOptions::default();
+    options.max_cells = 30;
+    let result = Ods::new_with_options(file, options);
+    assert!(matches!(
+        result,
+        Err(OdsError::CellLimitExceeded {
+            requested: 31,
+            max: 30
+        })
+    ));
+
+    let file = BufReader::new(File::open(test_path("issues.ods")).unwrap());
+    let mut options = OdsOptions::default();
+    options.max_cells = 31;
+    let result = Ods::new_with_options(file, options);
+    assert!(result.is_ok());
+
+    // The ranges of number_rows_repeated.ods expand to 48 cells in all across
+    // three sheets, and 16 in each sheet.
+    let file = BufReader::new(File::open(test_path("number_rows_repeated.ods")).unwrap());
+    let mut options = OdsOptions::default();
+    options.max_cells = 47;
+    let result = Ods::new_with_options(file, options);
+    assert!(matches!(
+        result,
+        Err(OdsError::CellLimitExceeded {
+            requested: 48,
+            max: 47
+        })
+    ));
+
+    let file = BufReader::new(File::open(test_path("number_rows_repeated.ods")).unwrap());
+    let mut options = OdsOptions::default();
+    options.max_cells = 48;
+    let result = Ods::new_with_options(file, options);
+    assert!(result.is_ok());
+
+    // Repeated columns in dos_protection.ods are rejected while reading the
+    // row, before building the range.
+    let file = BufReader::new(File::open(test_path("dos_protection.ods")).unwrap());
+    let mut options = OdsOptions::default();
+    options.max_cells = 1_000;
+    let result = Ods::new_with_options(file, options);
+    assert!(matches!(
+        result,
+        Err(OdsError::CellLimitExceeded {
+            requested: 16_384,
+            max: 1_000
+        })
+    ));
+}
+
+#[test]
 fn test_xlsx_newer_error_values() {
     // Test that newer Excel error values stored as cached text are read from
     // an xlsx file. See issue #754.
