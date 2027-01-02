@@ -33,8 +33,8 @@ use crate::utils::{picture_extension, zip_entry_by_index};
 use crate::vba::VbaProject;
 use crate::xlsx::{read_app_properties, read_core_properties, read_custom_properties};
 use crate::{
-    Cell, Data, Dimensions, HeaderRow, Metadata, Range, Reader, ReaderRef, Sheet, SheetType,
-    SheetVisible, WorkbookProperties,
+    Cell, Data, Dimensions, HeaderRow, Metadata, NameInfo, Range, Reader, ReaderRef, Sheet,
+    SheetType, SheetVisible, WorkbookProperties,
 };
 
 /// Maximum nesting depth of the subexpressions in a formula. This is the
@@ -512,6 +512,7 @@ impl<RS: Read + Seek> Xlsb<RS> {
 
         // BrtName
         let mut defined_names = Vec::new();
+        let mut name_info = Vec::new();
         // The supporting workbooks of the external sheets: the number and sheet
         // names of another workbook or an add-in, or `None` for this workbook.
         let mut supporting_books: Vec<Option<(usize, Vec<String>)>> = Vec::new();
@@ -586,6 +587,9 @@ impl<RS: Read + Seek> Xlsb<RS> {
                         typ: "BrtName record length",
                         val: len.to_string(),
                     };
+                    let flags = read_u32(record.get(..4).ok_or_else(truncated)?);
+                    // The index of the sheet of a local name, or 0xFFFFFFFF.
+                    let itab = read_u32(record.get(5..9).ok_or_else(truncated)?);
                     let mut str_len = 0;
                     let name = wide_str(record.get(9..).ok_or_else(truncated)?, &mut str_len)?
                         .into_owned();
@@ -597,10 +601,15 @@ impl<RS: Read + Seek> Xlsb<RS> {
                     let rgce = record.get(rgce_start..rgce_end).ok_or_else(truncated)?;
                     let formula = parse_formula(rgce, &self.extern_sheets, &defined_names, (0, 0))?;
                     defined_names.push((name, formula));
+                    name_info.push(NameInfo {
+                        scope: (itab != u32::MAX).then_some(itab as usize),
+                        hidden: flags & 0x0001 != 0,
+                    });
                 }
                 0x009D | 0x0225 | 0x018D | 0x0180 | 0x009A | 0x0252 | 0x0229 | 0x009B | 0x0084 => {
                     // record supposed to happen AFTER BrtNames
                     self.metadata.names = defined_names;
+                    self.metadata.name_info = name_info;
                     return Ok(());
                 }
                 _ => {

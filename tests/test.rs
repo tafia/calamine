@@ -667,6 +667,229 @@ fn test_ods_defined_names() {
 }
 
 #[test]
+fn test_all_defined_names_metadata() {
+    // Test that the scope and visibility of the defined names are read from
+    // each file format, with the same names and formulas as defined_names().
+    // The xls, xlsx and ods files were saved by LibreOffice with a workbook
+    // name, and with a name local to each of the two worksheets that refers to
+    // cell A1 of that worksheet. See issue #789.
+    let test_files = [
+        "workbook_metadata.xls",
+        "workbook_metadata.xlsx",
+        "workbook_metadata.ods",
+    ];
+    for test_file in test_files {
+        let workbook = open_workbook_auto(test_path(test_file)).unwrap();
+        let defined_names = workbook.defined_names_metadata();
+
+        let names_and_formulas: Vec<_> = defined_names
+            .iter()
+            .map(|defined_name| (defined_name.name.clone(), defined_name.formula.clone()))
+            .collect();
+        assert_eq!(names_and_formulas, workbook.defined_names(), "{test_file}");
+
+        let mut scopes: Vec<_> = defined_names
+            .iter()
+            .map(|defined_name| {
+                (
+                    defined_name.name.as_str(),
+                    defined_name.scope,
+                    defined_name.hidden,
+                )
+            })
+            .collect();
+        scopes.sort();
+        assert_eq!(
+            scopes,
+            [
+                ("global_value", None, false),
+                ("sheet_value", Some(0), false),
+                ("sheet_value", Some(1), false),
+            ],
+            "{test_file}"
+        );
+
+        // The scope is the index of the worksheet in the sheet names.
+        let sheet_names = workbook.sheet_names();
+        for defined_name in defined_names {
+            if let Some(scope) = defined_name.scope {
+                let formula = &defined_name.formula;
+                assert!(
+                    formula.contains(&sheet_names[scope]),
+                    "{test_file}: {formula}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn test_xlsx_defined_names_metadata() {
+    // Test that the filter names that Excel creates for each worksheet are
+    // read as hidden names local to the worksheet. See issue #789.
+    let excel: Xlsx<_> = wb("EMSI_JobChange_UK.xlsx");
+    let defined_names: Vec<_> = excel
+        .defined_names_metadata()
+        .iter()
+        .map(|defined_name| {
+            (
+                defined_name.name.as_str(),
+                defined_name.formula.as_str(),
+                defined_name.scope,
+                defined_name.hidden,
+            )
+        })
+        .collect();
+    assert_eq!(
+        defined_names,
+        [
+            (
+                "_xlnm._FilterDatabase",
+                "'1 digit'!$A$1:$F$305",
+                Some(0),
+                true
+            ),
+            (
+                "_xlnm._FilterDatabase",
+                "'2 digit'!$A$1:$H$1333",
+                Some(1),
+                true
+            ),
+        ]
+    );
+}
+
+#[test]
+fn test_xlsx_defined_names_out_of_range_scope() {
+    // An out-of-range localSheetId in a malformed file must be normalized to
+    // None rather than returning an index past sheet_names().len().
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    let mut bytes = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut bytes);
+        let opts = SimpleFileOptions::default();
+
+        zip.start_file("_rels/.rels", opts).unwrap();
+        zip.write_all(
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#,
+        )
+        .unwrap();
+
+        zip.start_file("xl/workbook.xml", opts).unwrap();
+        zip.write_all(
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Sheet1" sheetId="1" r:id="rId1"/>
+    <sheet name="Sheet2" sheetId="2" r:id="rId2"/>
+  </sheets>
+  <definedNames>
+    <definedName name="valid_local" localSheetId="1">Sheet2!$A$1</definedName>
+    <definedName name="oob_local" localSheetId="7" hidden="true">Sheet1!$A$1</definedName>
+  </definedNames>
+</workbook>"#,
+        )
+        .unwrap();
+
+        zip.start_file("xl/_rels/workbook.xml.rels", opts).unwrap();
+        zip.write_all(
+            br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+</Relationships>"#,
+        )
+        .unwrap();
+
+        zip.finish().unwrap();
+    }
+
+    bytes.set_position(0);
+    let excel: Xlsx<_> = Xlsx::new(bytes).unwrap();
+    let defined_names: Vec<_> = excel
+        .defined_names_metadata()
+        .iter()
+        .map(|d| (d.name.as_str(), d.scope, d.hidden))
+        .collect();
+    assert_eq!(
+        defined_names,
+        [("valid_local", Some(1), false), ("oob_local", None, true)]
+    );
+}
+
+#[test]
+fn test_xlsb_defined_names_metadata() {
+    // Test that the scope and visibility of the defined names are read from
+    // xlsb files. The workbook_metadata.xlsb file is issues.xlsb with the
+    // BrtName records edited by hand so that MyDataTypes is hidden and
+    // OneRange is local to the second worksheet. Excel saves the names of
+    // newer functions, like `_xlfn.SINGLE`, as hidden names. See issue #789.
+    let excel: Xlsb<_> = wb("workbook_metadata.xlsb");
+    let defined_names: Vec<_> = excel
+        .defined_names_metadata()
+        .iter()
+        .map(|defined_name| {
+            (
+                defined_name.name.as_str(),
+                defined_name.formula.as_str(),
+                defined_name.scope,
+                defined_name.hidden,
+            )
+        })
+        .collect();
+    assert_eq!(
+        defined_names,
+        [
+            ("MyBrokenRange", "Sheet1!#REF!", None, false),
+            ("MyDataTypes", "datatypes!$A$1:$A$6", None, true),
+            ("OneRange", "Sheet1!$A$1", Some(1), false),
+        ]
+    );
+
+    let excel: Xlsb<_> = wb("formula_error_values.xlsb");
+    let defined_names: Vec<_> = excel
+        .defined_names_metadata()
+        .iter()
+        .map(|defined_name| {
+            (
+                defined_name.name.as_str(),
+                defined_name.scope,
+                defined_name.hidden,
+            )
+        })
+        .collect();
+    assert_eq!(
+        defined_names,
+        [("_xlfn.SINGLE", None, true), ("NOSUCHFUNC", None, false)]
+    );
+}
+
+#[test]
+fn test_xls_defined_names_metadata() {
+    // Test that the scope and visibility of the defined names are read from an
+    // xls file with hidden names that are local to a worksheet or that apply
+    // to the whole workbook. See issue #789.
+    let excel: Xls<_> = wb("optional_records.xls");
+    let metadata = |name: &str| {
+        excel
+            .defined_names_metadata()
+            .iter()
+            .find(|defined_name| defined_name.name == name)
+            .map(|defined_name| (defined_name.scope, defined_name.hidden))
+    };
+    assert_eq!(metadata("_Order1"), Some((Some(0), true)));
+    assert_eq!(metadata("DTITLE"), Some((None, false)));
+    assert_eq!(metadata("wrn.RollDetail."), Some((None, true)));
+}
+
+#[test]
 fn test_xls_sheet_names() {
     // Test that the sheet names are parsed from an xls file.
     let excel: Xls<_> = wb("sheet_name_parsing.xls");
