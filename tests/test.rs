@@ -4691,7 +4691,7 @@ fn test_xls_defined_name_with_array_constant() {
     assert_eq!(
         excel.defined_names(),
         [
-            ("Prices".to_string(), "Unsupported ptg: 60".to_string()),
+            ("Prices".to_string(), "{PtgArray}".to_string()),
             ("Region".to_string(), "Data!$A$1:$B$2".to_string()),
         ]
     );
@@ -4708,6 +4708,33 @@ fn test_xls_truncated_defined_name_formula() {
             Err(calamine::XlsError::Len { .. })
         ),
         "Expected XlsError::Len"
+    );
+}
+
+#[test]
+fn test_xls_defined_name_formula() {
+    // Test that multi-token defined name formulas and relative cell reference
+    // flags are preserved when reading an xls file. See issue #919.
+    let excel: Xls<_> = wb("xls_defined_name_formula.xls");
+    assert_eq!(
+        excel.defined_names(),
+        [
+            ("plain".to_string(), "Main!$C$2".to_string()),
+            ("sum".to_string(), "Main!$C$2+Main!$C$3".to_string()),
+            ("rel".to_string(), "Main!C2".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn test_xls_defined_name_refers_to_later_name() {
+    // Test that a defined name formula can refer to a name that is defined
+    // after it. The file is xls_defined_name_formula.xls with the formula of
+    // "plain" hand-edited to PtgName(3) PtgParen PtgParen. See issue #919.
+    let excel: Xls<_> = wb("xls_defined_name_later_name.xls");
+    assert_eq!(
+        excel.defined_names()[0],
+        ("plain".to_string(), "((rel))".to_string())
     );
 }
 
