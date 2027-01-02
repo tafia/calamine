@@ -592,16 +592,6 @@ struct Xti {
     _itab_last: i16,
 }
 
-impl Xti {
-    /// Whether the sheets aren't in this workbook.
-    fn is_external(&self, sup_books: &[SupBook]) -> bool {
-        matches!(
-            sup_books.get(usize::from(self.isup_book)),
-            Some(SupBook::NoSheets | SupBook::External(_))
-        )
-    }
-}
-
 /// A `SupBook` record: the workbook that the sheets of an [`Xti`] are in.
 #[derive(Debug)]
 enum SupBook {
@@ -620,7 +610,7 @@ impl<RS: Read + Seek> Xls<RS> {
     fn parse_workbook(&mut self, stream: &[u8]) -> Result<(), XlsError> {
         let mut sheet_names = Vec::new();
         let mut strings = Vec::new();
-        let mut defined_names = Vec::new();
+        let mut raw_defined_names = Vec::new();
         let mut xtis = Vec::new();
         let mut sup_books = Vec::new();
         let mut formats = BTreeMap::new();
@@ -686,7 +676,7 @@ impl<RS: Read + Seek> Xls<RS> {
                         biff = bof.biff;
                     }
                     // Lbl (MS-XLS 2.4.150)
-                    0x0018 => defined_names.push(parse_lbl(&r, &encoding, biff)?),
+                    0x0018 => raw_defined_names.push(parse_lbl(&r, &encoding, biff)?),
                     // ExternSheet (MS-XLS 2.4.106)
                     0x0017 => {
                         r.need_len(2, "ExternSheet")?;
@@ -737,20 +727,17 @@ impl<RS: Read + Seek> Xls<RS> {
             .map(|xti| xti_sheet_name(xti, &sup_books, &sheet_names))
             .collect::<Vec<_>>();
 
-        let defined_names = defined_names
-            .into_iter()
-            .map(|(name, (i, mut f))| {
-                if let Some(i) = i {
-                    let sh = xtis
-                        .get(i)
-                        .filter(|xti| !xti.is_external(&sup_books))
-                        .and_then(|xti| sheet_names.get(xti.itab_first as usize))
-                        .map_or_else(|| extern_sheet(i, &xti_sheets), |sh| &sh.1);
-                    f = format!("{sh}!{f}");
-                }
-                (name, f)
-            })
-            .collect::<Vec<_>>();
+        // All the names are collected before their formulas are decoded, so a
+        // formula can refer to a name that is defined after it.
+        let mut defined_names: Vec<(String, String)> = raw_defined_names
+            .iter()
+            .map(|(name, _)| (name.clone(), String::new()))
+            .collect();
+        for (i, (_, rgce)) in raw_defined_names.iter().enumerate() {
+            let formula =
+                parse_defined_name_formula(rgce, &xti_sheets, &defined_names, &encoding, biff)?;
+            defined_names[i].1 = formula;
+        }
 
         debug!("defined_names: {defined_names:?}");
 
@@ -1035,11 +1022,11 @@ fn parse_sheet_metadata(
     Ok((pos, Sheet { name, typ, visible }))
 }
 
-fn parse_lbl(
-    r: &Record<'_>,
+fn parse_lbl<'a>(
+    r: &Record<'a>,
     encoding: &XlsEncoding,
     biff: Biff,
-) -> Result<(String, (Option<usize>, String)), XlsError> {
+) -> Result<(String, &'a [u8]), XlsError> {
     if r.data.len() < 14 {
         return Err(XlsError::Len {
             typ: "Lbl",
@@ -1069,8 +1056,7 @@ fn parse_lbl(
             found: r.data.len(),
         });
     };
-    let formula = parse_defined_names(rgce, biff)?;
-    Ok((name, formula))
+    Ok((name, rgce))
 }
 
 fn parse_extern_sheet(r: &Record<'_>, biff: Biff) -> Vec<Xti> {
@@ -1764,13 +1750,6 @@ impl<'a> Iterator for RecordIter<'a> {
     }
 }
 
-/// Write an absolute cell reference (eg: `$B$3`) into `f`.
-fn write_absolute_cell_ref(f: &mut String, col: u32, row: u32) {
-    f.push('$');
-    push_column(col, f);
-    write!(f, "${}", row + 1).unwrap();
-}
-
 /// Get the name of the sheet that an XTI refers to, as written in a formula.
 ///
 /// A sheet of another workbook is written as `[1]Sheet1`, where the number is
@@ -1963,105 +1942,23 @@ fn ptg_exp_cell(rgce: &[u8]) -> Option<CellPos> {
     ))
 }
 
-/// Formula parsing
-///
-/// Does not implement ALL possibilities, only Area are parsed
-fn parse_defined_names(rgce: &[u8], biff: Biff) -> Result<(Option<usize>, String), XlsError> {
+/// Parse the `NameParsedFormula` token stream of a `Lbl` record.
+fn parse_defined_name_formula(
+    rgce: &[u8],
+    xti_sheets: &[String],
+    names: &[(String, String)],
+    encoding: &XlsEncoding,
+    biff: Biff,
+) -> Result<String, XlsError> {
     if rgce.is_empty() {
-        // TODO: do something better here ...
-        return Ok((None, "empty rgce".to_string()));
+        return Ok("empty rgce".to_string());
     }
-    let ptg = rgce[0];
-    let res = match ptg {
-        0x3a | 0x5a | 0x7a => {
-            // PtgRef3d
-            let (sheet_idx, row, col) = match biff {
-                Biff::Biff2 | Biff::Biff3 | Biff::Biff4 | Biff::Biff5 => {
-                    // ixals(2) + reserved(8) + itabFirst(2) + itabLast(2) + row(2) + col(1)
-                    check_name_token_len(rgce, 18)?;
-                    (
-                        read_u16(&rgce[11..13]) as usize,
-                        read_u16(&rgce[15..17]) as u32 & 0x3FFF,
-                        rgce[17] as u32,
-                    )
-                }
-                Biff::Biff8 => {
-                    // ixti(2) + row(2) + col(2)
-                    check_name_token_len(rgce, 7)?;
-                    (
-                        read_u16(&rgce[1..3]) as usize,
-                        read_u16(&rgce[3..5]) as u32,
-                        read_u16(&rgce[5..7]) as u32,
-                    )
-                }
-            };
-            // TODO: check with relative columns
-            let mut f = String::new();
-            write_absolute_cell_ref(&mut f, col, row);
-            (Some(sheet_idx), f)
-        }
-        0x3b | 0x5b | 0x7b => {
-            // PtgArea3d
-            let (sheet_idx, row_first, row_last, col_first, col_last) = match biff {
-                Biff::Biff2 | Biff::Biff3 | Biff::Biff4 | Biff::Biff5 => {
-                    // ixals(2) + reserved(8) + itabFirst(2) + itabLast(2) + rowFirst(2) + rowLast(2) + colFirst(1) + colLast(1)
-                    check_name_token_len(rgce, 21)?;
-                    (
-                        read_u16(&rgce[11..13]) as usize,
-                        read_u16(&rgce[15..17]) as u32 & 0x3FFF,
-                        read_u16(&rgce[17..19]) as u32 & 0x3FFF,
-                        rgce[19] as u32,
-                        rgce[20] as u32,
-                    )
-                }
-                Biff::Biff8 => {
-                    // ixti(2) + rowFirst(2) + rowLast(2) + colFirst(2) + colLast(2)
-                    check_name_token_len(rgce, 11)?;
-                    (
-                        read_u16(&rgce[1..3]) as usize,
-                        read_u16(&rgce[3..5]) as u32,
-                        read_u16(&rgce[5..7]) as u32,
-                        read_u16(&rgce[7..9]) as u32,
-                        read_u16(&rgce[9..11]) as u32,
-                    )
-                }
-            };
-            // TODO: check with relative columns
-            let mut f = String::new();
-            write_absolute_cell_ref(&mut f, col_first, row_first);
-            f.push(':');
-            write_absolute_cell_ref(&mut f, col_last, row_last);
-            (Some(sheet_idx), f)
-        }
-        0x3c | 0x5c | 0x7c | 0x3d | 0x5d | 0x7d => {
-            // PtgAreaErr3d or PtgRefErr3d
-            let sheet_idx = match biff {
-                Biff::Biff8 => {
-                    check_name_token_len(rgce, 3)?;
-                    read_u16(&rgce[1..3]) as usize
-                }
-                Biff::Biff2 | Biff::Biff3 | Biff::Biff4 | Biff::Biff5 => {
-                    check_name_token_len(rgce, 13)?;
-                    read_u16(&rgce[11..13]) as usize
-                }
-            };
-            (Some(sheet_idx), "#REF!".to_string())
-        }
-        _ => (None, format!("Unsupported ptg: {ptg:x}")),
-    };
-    Ok(res)
-}
-
-/// Returns an error if a defined name formula is shorter than its token.
-fn check_name_token_len(rgce: &[u8], len: usize) -> Result<(), XlsError> {
-    if rgce.len() < len {
-        return Err(XlsError::Len {
-            typ: "defined name formula",
-            expected: len,
-            found: rgce.len(),
-        });
+    match parse_formula_tokens(rgce, xti_sheets, names, encoding, biff, (0, 0)) {
+        Ok(formula) => Ok(formula),
+        Err(XlsError::Unrecognized { typ: "ptg", val }) => Ok(format!("Unsupported ptg: {val:x}")),
+        Err(e @ XlsError::Len { .. }) => Err(e),
+        Err(e) => Ok(format!("Unrecognised formula: {e:?}")),
     }
-    Ok(())
 }
 
 /// Formula parsing
@@ -2073,6 +1970,27 @@ fn check_name_token_len(rgce: &[u8], len: usize) -> Result<(), XlsError> {
 /// are built from, store offsets from the evaluating cell rather than absolute
 /// positions, so they cannot be decoded without it.
 fn parse_formula(
+    rgce: &[u8],
+    xti_sheets: &[String],
+    names: &[(String, String)],
+    encoding: &XlsEncoding,
+    biff: Biff,
+    anchor: (u32, u32),
+) -> Result<String, XlsError> {
+    check_token_len("formula", rgce, 2)?;
+    let cce = read_u16(rgce) as usize;
+    let Some(tokens) = rgce.get(2..2 + cce) else {
+        return Err(XlsError::Len {
+            typ: "formula",
+            expected: 2 + cce,
+            found: rgce.len(),
+        });
+    };
+    parse_formula_tokens(tokens, xti_sheets, names, encoding, biff, anchor)
+}
+
+/// Parse a raw `rgce` token stream into a formula string.
+fn parse_formula_tokens(
     mut rgce: &[u8],
     xti_sheets: &[String],
     names: &[(String, String)],
@@ -2083,73 +2001,104 @@ fn parse_formula(
     let is_pre_biff8 = matches!(biff, Biff::Biff2 | Biff::Biff3 | Biff::Biff4 | Biff::Biff5);
     let mut stack = Vec::new();
     let mut formula = String::with_capacity(rgce.len());
-    check_token_len("formula", rgce, 2)?;
-    let cce = read_u16(rgce) as usize;
-    let Some(tokens) = rgce.get(2..2 + cce) else {
-        return Err(XlsError::Len {
-            typ: "formula",
-            expected: 2 + cce,
-            found: rgce.len(),
-        });
-    };
-    rgce = tokens;
     while !rgce.is_empty() {
         let ptg = rgce[0];
         rgce = &rgce[1..];
         match ptg {
             0x3a | 0x5a | 0x7a => {
                 // PtgRef3d
-                check_token_len("PtgRef3d", rgce, 6)?;
-                let ixti = usize::from(read_u16(&rgce[0..2]));
+                let (ixti, row, col, len) = if is_pre_biff8 {
+                    // ixals(2) + reserved(8) + itabFirst(2) + itabLast(2) + rw(2) + col(1)
+                    check_token_len("PtgRef3d", rgce, 17)?;
+                    let rw = read_u16(&rgce[14..16]);
+                    (
+                        usize::from(read_u16(&rgce[10..12])),
+                        u32::from(rw & 0x3FFF),
+                        u16::from(rgce[16]) | (rw & (ROW_RELATIVE | COL_RELATIVE)),
+                        17,
+                    )
+                } else {
+                    // ixti(2) + rw(2) + col(2)
+                    check_token_len("PtgRef3d", rgce, 6)?;
+                    (
+                        usize::from(read_u16(&rgce[0..2])),
+                        u32::from(read_u16(&rgce[2..4])),
+                        read_u16(&rgce[4..6]),
+                        6,
+                    )
+                };
                 stack.push(formula.len());
                 formula.push_str(extern_sheet(ixti, xti_sheets));
                 formula.push('!');
-                push_cell_ref(
-                    u32::from(read_u16(&rgce[2..4])),
-                    read_u16(&rgce[4..6]),
-                    &mut formula,
-                );
-                rgce = &rgce[6..];
+                push_cell_ref(row, col, &mut formula);
+                rgce = &rgce[len..];
             }
             0x3b | 0x5b | 0x7b => {
                 // PtgArea3d
-                check_token_len("PtgArea3d", rgce, 10)?;
-                let ixti = usize::from(read_u16(&rgce[0..2]));
+                let (ixti, first, last, len) = if is_pre_biff8 {
+                    // ixals(2) + reserved(8) + itabFirst(2) + itabLast(2) + rwFirst(2) + rwLast(2) + colFirst(1) + colLast(1)
+                    check_token_len("PtgArea3d", rgce, 20)?;
+                    let rw_first = read_u16(&rgce[14..16]);
+                    let rw_last = read_u16(&rgce[16..18]);
+                    (
+                        usize::from(read_u16(&rgce[10..12])),
+                        (
+                            u32::from(rw_first & 0x3FFF),
+                            u16::from(rgce[18]) | (rw_first & (ROW_RELATIVE | COL_RELATIVE)),
+                        ),
+                        (
+                            u32::from(rw_last & 0x3FFF),
+                            u16::from(rgce[19]) | (rw_last & (ROW_RELATIVE | COL_RELATIVE)),
+                        ),
+                        20,
+                    )
+                } else {
+                    // ixti(2) + rwFirst(2) + rwLast(2) + colFirst(2) + colLast(2)
+                    check_token_len("PtgArea3d", rgce, 10)?;
+                    (
+                        usize::from(read_u16(&rgce[0..2])),
+                        (u32::from(read_u16(&rgce[2..4])), read_u16(&rgce[6..8])),
+                        (u32::from(read_u16(&rgce[4..6])), read_u16(&rgce[8..10])),
+                        10,
+                    )
+                };
                 stack.push(formula.len());
                 formula.push_str(extern_sheet(ixti, xti_sheets));
                 formula.push('!');
-                push_cell_ref(
-                    u32::from(read_u16(&rgce[2..4])),
-                    read_u16(&rgce[6..8]),
-                    &mut formula,
-                );
+                push_cell_ref(first.0, first.1, &mut formula);
                 formula.push(':');
-                push_cell_ref(
-                    u32::from(read_u16(&rgce[4..6])),
-                    read_u16(&rgce[8..10]),
-                    &mut formula,
-                );
-                rgce = &rgce[10..];
+                push_cell_ref(last.0, last.1, &mut formula);
+                rgce = &rgce[len..];
             }
             0x3c | 0x5c | 0x7c => {
                 // PtgRefErr3d
-                check_token_len("PtgRefErr3d", rgce, 6)?;
-                let ixti = usize::from(read_u16(&rgce[0..2]));
+                let (ixti, len) = if is_pre_biff8 {
+                    check_token_len("PtgRefErr3d", rgce, 17)?;
+                    (usize::from(read_u16(&rgce[10..12])), 17)
+                } else {
+                    check_token_len("PtgRefErr3d", rgce, 6)?;
+                    (usize::from(read_u16(&rgce[0..2])), 6)
+                };
                 stack.push(formula.len());
                 formula.push_str(extern_sheet(ixti, xti_sheets));
                 formula.push('!');
                 formula.push_str("#REF!");
-                rgce = &rgce[6..];
+                rgce = &rgce[len..];
             }
             0x3d | 0x5d | 0x7d => {
                 // PtgAreaErr3d
-                check_token_len("PtgAreaErr3d", rgce, 10)?;
-                let ixti = usize::from(read_u16(&rgce[0..2]));
+                let (ixti, len) = if is_pre_biff8 {
+                    check_token_len("PtgAreaErr3d", rgce, 20)?;
+                    (usize::from(read_u16(&rgce[10..12])), 20)
+                } else {
+                    check_token_len("PtgAreaErr3d", rgce, 10)?;
+                    (usize::from(read_u16(&rgce[0..2])), 10)
+                };
                 stack.push(formula.len());
                 formula.push_str(extern_sheet(ixti, xti_sheets));
                 formula.push('!');
                 formula.push_str("#REF!");
-                rgce = &rgce[10..];
+                rgce = &rgce[len..];
             }
             0x01 => {
                 // PtgExp: a lone PtgExp is resolved earlier from its shared or
@@ -3416,5 +3365,96 @@ mod tests {
         assert_eq!(cells[0].get_value(), &Data::Int(42));
         assert_eq!(cells[1].get_position(), (0, 1));
         assert_eq!(cells[1].get_value(), &Data::Int(43));
+    }
+
+    #[test]
+    fn test_xls_parse_defined_name_formula() {
+        // Test that defined name formulas parse multi-token expressions,
+        // relative flags on 3D references (BIFF8 and BIFF5), empty formulas,
+        // unsupported tokens, formulas that can't be decoded, references to
+        // other names, and truncated tokens. See issue #919.
+        let encoding = XlsEncoding::from_codepage(1200).unwrap();
+        let sheets = vec!["Main".to_string()];
+
+        // BIFF8 sum: Main!$C$2+Main!$C$3.
+        let sum_rgce = [
+            0x3a, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, // Main!$C$2
+            0x3a, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, // Main!$C$3
+            0x03, // PtgAdd
+        ];
+        assert_eq!(
+            parse_defined_name_formula(&sum_rgce, &sheets, &[], &encoding, Biff::Biff8).unwrap(),
+            "Main!$C$2+Main!$C$3"
+        );
+
+        // BIFF8 PtgRef3d relative flag combinations for Main!C2.
+        for (flags, expected) in [
+            (0x00, "Main!$C$2"),
+            (0xC0, "Main!C2"),
+            (0x40, "Main!C$2"),
+            (0x80, "Main!$C2"),
+        ] {
+            let rgce = [0x3a, 0x00, 0x00, 0x01, 0x00, 0x02, flags];
+            assert_eq!(
+                parse_defined_name_formula(&rgce, &sheets, &[], &encoding, Biff::Biff8).unwrap(),
+                expected
+            );
+        }
+
+        // BIFF5 PtgRef3d with relative row and column flags (Main!C2).
+        let biff5_rel = [
+            0x3a, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x00, 0x00, 0x00, 0x01, 0xc0, 0x02,
+        ];
+        assert_eq!(
+            parse_defined_name_formula(&biff5_rel, &sheets, &[], &encoding, Biff::Biff5).unwrap(),
+            "Main!C2"
+        );
+
+        // Empty formula and unrecognized token fallbacks.
+        assert_eq!(
+            parse_defined_name_formula(&[], &sheets, &[], &encoding, Biff::Biff8).unwrap(),
+            "empty rgce"
+        );
+        assert_eq!(
+            parse_defined_name_formula(&[0xff], &sheets, &[], &encoding, Biff::Biff8).unwrap(),
+            "Unsupported ptg: ff"
+        );
+
+        // A formula that can't be decoded, such as one that starts with a
+        // PtgAttrSpace, is returned as text.
+        assert_eq!(
+            parse_defined_name_formula(
+                &[0x19, 0x40, 0x00, 0x01],
+                &sheets,
+                &[],
+                &encoding,
+                Biff::Biff8
+            )
+            .unwrap(),
+            "Unrecognised formula: StackLen"
+        );
+
+        // A PtgName refers to the name by its one-based index.
+        let names = vec![
+            ("first".to_string(), String::new()),
+            ("second".to_string(), String::new()),
+        ];
+        assert_eq!(
+            parse_defined_name_formula(
+                &[0x23, 2, 0, 0, 0],
+                &sheets,
+                &names,
+                &encoding,
+                Biff::Biff8
+            )
+            .unwrap(),
+            "second"
+        );
+
+        // Truncated BIFF8 PtgRef3d returns XlsError::Len.
+        assert!(matches!(
+            parse_defined_name_formula(&[0x3a, 0x00, 0x00], &sheets, &[], &encoding, Biff::Biff8),
+            Err(XlsError::Len { .. })
+        ));
     }
 }
