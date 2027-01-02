@@ -3981,6 +3981,39 @@ fn test_ods_with_drawings() {
 }
 
 #[test]
+fn test_ods_cdata() {
+    // Test that CDATA in string cells is read as literal text, including
+    // CDATA mixed with regular text, spans and multiple paragraphs. See issue #944.
+    let mut ods: Ods<_> = wb("ods_cdata.ods");
+    let range = ods.worksheet_range("Sheet1").unwrap();
+    range_eq!(
+        range,
+        [
+            [
+                String("escaped".to_string()),
+                String("cost < 8 & 9".to_string())
+            ],
+            [
+                String("only CDATA".to_string()),
+                String("cost < 8 & 9".to_string())
+            ],
+            [
+                String("mixed".to_string()),
+                String("pre<x>&post".to_string())
+            ],
+            [
+                String("styled text".to_string()),
+                String("left&amp;right".to_string())
+            ],
+            [
+                String("paragraphs".to_string()),
+                String("Line 1\nLine 2".to_string())
+            ],
+        ]
+    );
+}
+
+#[test]
 fn test_ods_tabs_line_breaks() {
     // Test that tabs, line breaks and repeated spaces in ods cells are read as
     // written.
